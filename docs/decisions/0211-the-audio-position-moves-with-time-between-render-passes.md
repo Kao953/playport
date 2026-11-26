@@ -37,3 +37,8 @@ On the phone (IPA `ea104474`) the game played clean on Bluetooth headphones.
 diagnostics went. With the 60 Hz monitor also gone, two plays (IPAs `99d22fbf`, `c178eb8c`, report
 20261126-151708) sounded clean in the menu and slightly off once a game began, so the 60 Hz
 monitor stays.
+
+A play with this position off (`MADEIRA_AUDIO_SMOOTH=0`, IPA `75287ba7`) brought the waver back on
+wired and Bluetooth headphones. The Game Boy games' small pops at their logo screens (Yu-Gi-Oh! 1
+to 3) stayed, so they do not come from this position. Delivery stayed full and the game's silence
+was exact zeros in every diagnostics window, so the pops are the game's own output.
