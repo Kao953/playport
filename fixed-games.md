@@ -193,7 +193,7 @@
   - 要求 iOS 用 48 kHz，有線耳機因此恢復正常（決策 0209，commit `4c293399`）；
   - 藍牙固定 44.1 kHz，改由 Playport 用硬體的取樣率開啟音訊端點，並自己做取樣率轉換（決策 0210，commit `4680b753`、`e3fea5bd`）；
   - 遊戲讀到的播放位置和剩餘量改成隨時間平順前進，不再每次取聲音才跳一大格，藍牙也恢復正常（決策 0211，commit `f46b9b37`）。
-- 這款遊戲的 compat-defaults 目前帶著除錯設定 `env.MADEIRA_SCREEN_HZ=60 env.PLAYPORT_AUDIO_DIAGNOSTICS=1`，問題確認解決後可以拿掉。
+- 除錯時加在 compat-defaults 的設定（`env.MADEIRA_SCREEN_HZ=60 env.PLAYPORT_AUDIO_DIAGNOSTICS=1`）已經拿掉。
 
 ---
 
@@ -283,6 +283,5 @@
 
 - 其他 RE Engine 的 DX11 遊戲（RE2／RE3 正式版、RE7、Village 等）很可能也用到雙精度指令，決策 0206 應該能直接套用；試玩成功後，替它們在 compat-defaults 加上預設 DXMT。
 - RE2「R.P.D. Demo」預設 DXMT 的設定（commit `b9d4dc96`）已包含在 IPA `ea104474` 裡，還沒有用這個 IPA 實際確認。
-- 遊戲王經典集 compat-defaults 裡的除錯設定（見上方）可以拿掉，拿掉後要重新打包。
 - GUILTY GEAR -STRIVE-：有 3 個雲端存檔衝突（SYSTEM.sav、SYSTEM2.sav、REPLAY.sav），下次按 Play 時要在介面裡選擇保留哪邊。
 - 上游 issue 草稿（`.work/reports/issue-new-findings.md`）還沒補上決策 0190 以後的發現。

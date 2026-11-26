@@ -31,4 +31,7 @@ in steps of one render pass: 1114.6 stream frames every 23.2 ms at 44.1 kHz. Wir
 Every game sees the position move evenly instead of jumping once per hardware buffer, as on
 Windows. Right after a pass, the padding reads up to one pass larger than the ring holds. By the
 next pass the two agree again, so a game that refills before each pass sees the true amount.
-Whether it removes the tremble is up to a play on the phone.
+On the phone (IPA `ea104474`) the game played clean on Bluetooth headphones.
+
+**3013550's compat default from decision 0207 is removed.** Its sound needed neither the 60 Hz
+monitor nor the diagnostics.
