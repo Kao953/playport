@@ -842,8 +842,8 @@ private struct GameDetailPage: View {
                         graphicsRows(t)
                         GameControlsOptionRows(titleID: t.id, context: context)
                         gameRows(t, g)
-                        emulatorRows(t)
                         #if !PLAYPORT_RELEASE
+                        emulatorRows(t)
                         developerRows(t)
                         #endif
                     }
@@ -1228,8 +1228,9 @@ private struct GameDetailPage: View {
 
     // MARK: Developer (dev builds)
 
-    /// FEX's four ordering switches, its block size, x87 precision and disk cache over the game's profile,
-    /// in both builds (decision 0185): a game that crashes in the x86 emulator can be tried another way.
+    #if !PLAYPORT_RELEASE
+    /// FEX's four ordering switches, its block size, x87 precision and disk cache over the game's profile.
+    /// A dev build's only (decision 0212, which withdraws 0185's release rows).
     @ViewBuilder
     private func emulatorRows(_ t: InstalledTitle) -> some View {
         let settings = launchSettings.binding(for: t.id)
@@ -1289,7 +1290,6 @@ private struct GameDetailPage: View {
         }
     }
 
-    #if !PLAYPORT_RELEASE
     /// madeira.cfg keys over the game's own, the steam_api the game loads, and the build's facts. Not in the
     /// player's app (decision 0034).
     @ViewBuilder

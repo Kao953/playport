@@ -1,6 +1,6 @@
 # 0185: A game's x86 emulator options are on its page in the release app too
 
-**Status:** accepted, 2026-11-06, by the person running this fork, after GUILTY GEAR Xrd REV 2
+**Status:** accepted, 2026-11-06; superseded by [0212](0212-x86-emulator-options-are-a-dev-builds-again.md) (2026-11-26), by the person running this fork, after GUILTY GEAR Xrd REV 2
 (520440) crashed the same way under every graphics backend and Steam API mode. Amends
 [0034](0034-a-gamepad-first-ui.md) (these rows were a dev build's).
 

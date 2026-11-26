@@ -309,8 +309,12 @@ final class LibraryModel: ObservableObject {
         // The player's settings over 720p, 60 fps, Vulkan and every game's defaults (decision 0153).
         #if PLAYPORT_RELEASE
         var settings = LaunchSettingsStore.shared.effective(for: t)
-        // FEX's ordering, block size, x87 precision and disk cache are the player's too (decision 0185);
-        // runtime keys stay a dev build's (decision 0034).
+        // Memory ordering, block size, x87 precision, the disk cache and runtime keys are a dev build's
+        // (decisions 0034, 0212): the player's app runs the game's profile and the defaults, whatever was stored.
+        settings.ordering = MemoryOrdering()
+        settings.maxInst = nil
+        settings.x87Reduced = nil
+        settings.diskCache = nil
         // The player's Steam API choice, else Playport's Steam client unless the game's compatibility default
         // says otherwise (decisions 0115, 0153, 0179).
         let compat = LaunchSettingsStore.shared.compat(for: t.id)?.settings
