@@ -193,7 +193,7 @@
   - 要求 iOS 用 48 kHz，有線耳機因此恢復正常（決策 0209，commit `4c293399`）；
   - 藍牙固定 44.1 kHz，改由 Playport 用硬體的取樣率開啟音訊端點，並自己做取樣率轉換（決策 0210，commit `4680b753`、`e3fea5bd`）；
   - 遊戲讀到的播放位置和剩餘量改成隨時間平順前進，不再每次取聲音才跳一大格，藍牙也恢復正常（決策 0211，commit `f46b9b37`）。
-- 除錯時加在 compat-defaults 的設定（`env.MADEIRA_SCREEN_HZ=60 env.PLAYPORT_AUDIO_DIAGNOSTICS=1`）已經拿掉。
+- 除錯時加在 compat-defaults 的音訊診斷已經拿掉；`env.MADEIRA_SCREEN_HZ=60`（讓遊戲以為螢幕是 60 Hz）要留著，拿掉後進入遊戲聲音又會有一點異常。
 
 ---
 

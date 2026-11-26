@@ -33,5 +33,7 @@ Windows. Right after a pass, the padding reads up to one pass larger than the ri
 next pass the two agree again, so a game that refills before each pass sees the true amount.
 On the phone (IPA `ea104474`) the game played clean on Bluetooth headphones.
 
-**3013550's compat default from decision 0207 is removed.** Its sound needed neither the 60 Hz
-monitor nor the diagnostics.
+**3013550's compat default from decision 0207 keeps only `env.MADEIRA_SCREEN_HZ=60`.** The
+diagnostics went. With the 60 Hz monitor also gone, two plays (IPAs `99d22fbf`, `c178eb8c`, report
+20261126-151708) sounded clean in the menu and slightly off once a game began, so the 60 Hz
+monitor stays.
