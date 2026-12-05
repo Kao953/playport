@@ -47,6 +47,8 @@ struct AppShell: View {
     @State private var importingGame = false
     /// ... or mods for a game's folder (UI/ModInstalls.swift), several at once.
     @State private var importingMod = false
+    /// The picker is choosing fonts for the prefix (FontInstalls, decision 0213).
+    @State private var importingFont = false
     @ObservedObject private var gog = GOGAccount.shared
     @ObservedObject private var epic = EpicAccount.shared
     @ObservedObject private var layoutEditor = LayoutEditorSession.shared
@@ -117,10 +119,15 @@ struct AppShell: View {
         // SwiftUI presents only one fileImporter per hierarchy reliably.
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: importingMod ? ModInstalls.contentTypes
+                          : importingFont ? FontInstalls.contentTypes
                           : importingGame ? GameImports.contentTypes : [.propertyList, .xml, .data],
-                      allowsMultipleSelection: importingMod) { results in
+                      allowsMultipleSelection: importingMod || importingFont) { results in
             if importingMod {
                 if case let .success(urls) = results { ModInstalls.shared.picked(urls) }
+                return
+            }
+            if importingFont {
+                if case let .success(urls) = results { FontInstalls.shared.picked(urls) }
                 return
             }
             let result: Result<URL, Error> = results.flatMap { urls -> Result<URL, Error> in
@@ -142,6 +149,7 @@ struct AppShell: View {
         .onReceive(SettingsImport.requests) {
             importingGame = false
             importingMod = false
+            importingFont = false
             importing = true
         }
         // GOG's and Epic's sign-in pages (touch: a web page, as iOS draws it; decision 0058).
@@ -150,11 +158,19 @@ struct AppShell: View {
         .onReceive(GameImports.requests) {
             importingGame = true
             importingMod = false
+            importingFont = false
             importing = true
         }
         .onReceive(ModInstalls.requests) {
             importingGame = false
             importingMod = true
+            importingFont = false
+            importing = true
+        }
+        .onReceive(FontInstalls.requests) {
+            importingGame = false
+            importingMod = false
+            importingFont = true
             importing = true
         }
         .environmentObject(model)

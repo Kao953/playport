@@ -80,6 +80,7 @@ private struct GameDetailPage: View {
     @ObservedObject private var bnet = BattleNetStore.shared
     @ObservedObject private var bnetInstalled = BattleNetInstalled.shared
     @ObservedObject private var mods = ModInstalls.shared
+    @ObservedObject private var fontInstalls = FontInstalls.shared
     @State private var playError: String?
     @State private var controllers = GCController.controllers().count
     @State private var stageOnDisk = false
@@ -1136,6 +1137,35 @@ private struct GameDetailPage: View {
             }
         }
         modRows(t)
+        fontRows()
+    }
+
+    /// Add a font / Remove a font (UI/FontInstalls.swift, decision 0213): into C:\windows\Fonts,
+    /// which every game shares.
+    @ViewBuilder
+    private func fontRows() -> some View {
+        let fonts = fontInstalls.current()
+        PadRow(id: "opt:font-add", title: fontInstalls.busy ? "Adding fonts…" : "Add a font",
+               subtitle: "A .ttf, .otf or .ttc into C:\\windows\\Fonts, for every game: Chinese, Japanese or Korean text drawn as boxes takes it",
+               value: fonts.isEmpty ? nil : "\(fonts.count) added", accessory: .chevron, style: .plain, hint: "Pick") {
+            guard !fontInstalls.busy else { return }
+            fontInstalls.request(context: context)
+        }
+        if !fonts.isEmpty, !fontInstalls.busy {
+            PadRow(id: "opt:font-remove", title: "Remove a font", subtitle: fonts.map(\.label).joined(separator: ", "),
+                   destructive: true, style: .plain, hint: "Choose") {
+                guard !fontInstalls.busy else { return }
+                PadModal.shared.picker(
+                    title: "Remove a font", context: context,
+                    note: "Deletes the font from C:\\windows\\Fonts. A game that is running keeps it until it ends.",
+                    options: [PadOption(id: "", label: "Cancel")]
+                        + fonts.map { PadOption(id: $0.file, label: $0.label,
+                                                detail: "\($0.file), \(ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .file))") },
+                    selected: "") { file in
+                    if let f = fonts.first(where: { $0.file == file }) { fontInstalls.remove(f, context: context) }
+                }
+            }
+        }
     }
 
     /// Install a mod / Remove mods (UI/ModInstalls.swift, decision 0200).

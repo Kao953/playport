@@ -211,3 +211,4 @@ supersedes it.
 | [0210](0210-the-audio-endpoint-runs-at-the-hardware-rate.md) | The audio endpoint runs at the hardware's rate and the mixer converts with linear interpolation, following route changes (Bluetooth A2DP stays at 44.1 kHz and still stuttered through iOS's conversion) |
 | [0211](0211-the-audio-position-moves-with-time-between-render-passes.md) | GetPosition and GetCurrentPadding move evenly with time between render passes, never past the consumed position (an emulator steering by the padding trembled on its one-pass steps) |
 | [0212](0212-x86-emulator-options-are-a-dev-builds-again.md) | A game's x86 emulator options are a dev build's again: the release app neither shows them nor takes a stored choice (supersedes 0185) |
+| [0213](0213-a-player-adds-fonts-to-the-prefix.md) | A game's page adds .ttf/.otf/.ttc fonts into the prefix's C:\windows\Fonts and its Fonts key, for every game, and removes them (CJK text drawn as boxes takes a player's font) |
