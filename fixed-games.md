@@ -1,6 +1,6 @@
 # Playport 分支：遊戲修正紀錄
 
-分支 `steam-api-choice-in-release`，整理日期 2026-11-26。
+分支 `steam-api-choice-in-release`，整理日期 2026-12-14。
 每項列出症狀、原因、修法，以及對應的決策紀錄（`docs/decisions/`）、patch 和 commit。
 「狀態」是最後一次在手機上測試的結果。
 
@@ -20,6 +20,7 @@
 | アライさんマンション探索ゲーム～Incarnation～ | 4293310 | 可玩，音樂正常（2026-11-09 確認） | 0204、0205 |
 | Resident Evil 2 "R.P.D. Demo" | 1168280 | 可玩（DXMT，2026-11-24 確認） | 0206 |
 | Yu-Gi-Oh! EARLY DAYS COLLECTION | 3013550 | 可玩，繁中正常，聲音正常（喇叭、有線、藍牙，2026-11-26 確認） | 0207–0211 |
+| PUKEY GODDESS SHOT TRICK | 4150720 | 初步實測可玩（2026-12-14） | 0214、0215 |
 | Resident Evil Requiem Demo | 4459100 | 放棄（保護程式要用 iOS 系統佔用的位址） | — |
 | FINAL FANTASY RESONANCE DEMO | 4474710 | 暫停（疑似 Denuvo 保護程式碼當機） | 0201、0202、0203 |
 | Shining Resonance Refrain | 809890 | 放棄 | 0191 |
@@ -198,6 +199,15 @@
 
 ---
 
+## PUKEY GODDESS SHOT TRICK（4150720）
+
+**狀態**　2026-12-14 在手機上以 IPA `9a591c43` 初步實測可玩。
+
+- 啟動停在 0 FPS。Steam 版本 `27263398` 的記憶體配置器要求連續預留 48 GiB。Playport 核對版本後，在載入的副本中將每個區塊的間距減半，讓 48 個區塊使用 24 GiB，遊戲原檔保持不變（決策 0214，madeira-unix 0301，commit `1066640f`）。
+- Vulkan 顯示第一幀後閃退。DXVK 開啟共享貼圖時讀取了不存在的同步物件。現在沒有共享時間軸時，雙方透過 Windows 的鍵控互斥鎖交接貼圖（決策 0215，dxvk 0008，commit `03b5eb16`）。
+
+---
+
 ## FINAL FANTASY RESONANCE DEMO（4474710，暫停）
 
 這是 Unreal Engine 5 遊戲：`FFRS.exe` 只是啟動器，真正的遊戲是 `FFRS\Binaries\Win64\FFRS-Win64-Shipping.exe`。
@@ -278,6 +288,7 @@
 | 0211 | 遊戲讀到的音訊位置隨時間平順前進 | `f46b9b37` |
 | 0212 | x86 模擬器選項回到只有 dev 版有 | `efd4dccf` |
 | 0213 | 遊戲頁面可以加入字型（所有遊戲共用），中文顯示成方塊時用 | `11c9eed2` |
+| 0215 | DXVK 在共享貼圖缺少共享同步物件時仍能使用鍵控互斥鎖 | `03b5eb16` |
 | — | 「Report a problem」也收集 Unreal 遊戲自己的 log | `f669484b` |
 
 ---
