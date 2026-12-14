@@ -212,3 +212,4 @@ supersedes it.
 | [0211](0211-the-audio-position-moves-with-time-between-render-passes.md) | GetPosition and GetCurrentPadding move evenly with time between render passes, never past the consumed position (an emulator steering by the padding trembled on its one-pass steps) |
 | [0212](0212-x86-emulator-options-are-a-dev-builds-again.md) | A game's x86 emulator options are a dev build's again: the release app neither shows them nor takes a stored choice (supersedes 0185) |
 | [0213](0213-a-player-adds-fonts-to-the-prefix.md) | A game's page adds .ttf/.otf/.ttc fonts into the prefix's C:\windows\Fonts and its Fonts key, for every game, and removes them (CJK text drawn as boxes takes a player's font) |
+| [0214](0214-pukey-uses-a-24-gib-arena.md) | PUKEY GODDESS SHOT TRICK uses 48 pools of 512 MiB in a matched private image and a 24 GiB hold |

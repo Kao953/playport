@@ -114,6 +114,15 @@ final class CompatDefaultsTests: XCTestCase {
         }
     }
 
+    func testPukeyHoldsExactlyItsSmallerArena() throws {
+        let entry = try XCTUnwrap(CompatDefaults.load(directory: Self.shipped).entry(for: "app-4150720"))
+        let runtime = LaunchSettings.releaseRuntime(compat: entry.settings)
+        XCTAssertEqual(runtime["jumbo-mb"], "24576")
+        XCTAssertEqual(runtime["pukey-binned3"], "1")
+        XCTAssertNil(runtime["short-reserve-mb"])
+        XCTAssertNil(LaunchSettings.everyGameKeys["pukey-binned3"])
+    }
+
     /// The Witcher 3's current build gets short reservations (patches/madeira-unix 0222) and keeps
     /// FEX's PAUSE (decision 0163 withdrew 0162's WFE); its classic branch's cohort hold (jumbo-mb=32768) stays, since the entry names no jumbo-mb.
     func testTheWitcher3GetsShortReservationsAndKeepsItsCohortHold() throws {
