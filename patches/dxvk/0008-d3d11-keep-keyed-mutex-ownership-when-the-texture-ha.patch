@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Playport authors <dev@playport.dev>
+Date: Mon, 14 Dec 2026 11:34:06 +0800
+Subject: [PATCH] d3d11: keep keyed mutex ownership when the texture has no
+ shared fence
+
+A shared texture can carry a global mutex handle and no sync handle.
+KMT serializes access by key, and ReleaseSync already waits for GPU use.
+Skip the optional timeline on both sides in that case. A private timeline
+on the creator could never observe a signal from the other device.
+Keep the Vulkan timeline when a shared fence exists. Reject re-export
+as an NT triple when its required synchronization object is missing.
+
+Class: ios-port
+Evidence: app-4150720 report 20261214-113053, d3d11.dll+0x16fd88 in DxvkKeyedMutex::AcquireSync read 0x28 just after the first frame. Decision 0215.
+Offered-upstream: no
+---
+ src/d3d11/d3d11_resource.cpp |  6 ++++-
+ src/dxvk/dxvk_image.cpp      | 44 ++++++++++++++++++++++--------------
+ 2 files changed, 32 insertions(+), 18 deletions(-)
+
+diff --git a/src/d3d11/d3d11_resource.cpp b/src/d3d11/d3d11_resource.cpp
+index 91d3f37..0a5b76b 100644
+--- a/src/d3d11/d3d11_resource.cpp
++++ b/src/d3d11/d3d11_resource.cpp
+@@ -339,7 +339,11 @@ namespace dxvk {
+     D3DKMT_HANDLE local = texture->GetImage()->storage()->kmtLocal();
+     auto keyedMutex = texture->GetImage()->getKeyedMutex();
+     if (keyedMutex) {
+-      D3DKMT_HANDLE handles[] = {local, keyedMutex->kmtLocal(), keyedMutex->getSyncObject()->kmtLocal()};
++      auto sync = keyedMutex->getSyncObject();
++      if (!sync)
++        return DXGI_ERROR_UNSUPPORTED;
++
++      D3DKMT_HANDLE handles[] = {local, keyedMutex->kmtLocal(), sync->kmtLocal()};
+       if (!D3DKMTShareObjects(3, handles, &attr, dwAccess, pHandle))
+         return S_OK;
+     } else if (!D3DKMTShareObjects(1, &local, &attr, dwAccess, pHandle)) {
+diff --git a/src/dxvk/dxvk_image.cpp b/src/dxvk/dxvk_image.cpp
+index 36b3c3a..ad36b76 100644
+--- a/src/dxvk/dxvk_image.cpp
++++ b/src/dxvk/dxvk_image.cpp
+@@ -18,6 +18,11 @@ namespace dxvk {
+     if (!m_fence)
+       throw DxvkError("DxvkKeyedMutex: Failed to create fence");
+ 
++    // Without an exportable semaphore the peer opens only the KMT mutex.
++    // Neither end may wait on a timeline that the other end cannot signal.
++    if (!ntShared && !m_fence->kmtGlobal())
++      m_fence = nullptr;
++
+     D3DKMT_CREATEKEYEDMUTEX2 create = { };
+     create.Flags.NtSecuritySharing = ntShared;
+     create.InitialValue = initialValue;
+@@ -38,8 +43,8 @@ namespace dxvk {
+     m_fence(fence),
+     m_kmtLocal(kmtLocal),
+     m_kmtGlobal(kmtGlobal) {
+-    if (!fence)
+-      Logger::err("DxvkKeyedMutex::DxvkKeyedMutex: No fence provided");
++    if (!m_fence)
++      Logger::info("DxvkKeyedMutex: using KMT ownership without a shared timeline");
+   }
+ 
+     
+@@ -69,15 +74,17 @@ namespace dxvk {
+     if (status)
+       return DXGI_ERROR_INVALID_CALL;
+ 
+-    VkSemaphore semaphore = m_fence->handle();
+-    VkSemaphoreWaitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+-    info.semaphoreCount = 1;
+-    info.pSemaphores = &semaphore;
+-    info.pValues = &acquire.FenceValue;
++    if (m_fence) {
++      VkSemaphore semaphore = m_fence->handle();
++      VkSemaphoreWaitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
++      info.semaphoreCount = 1;
++      info.pSemaphores = &semaphore;
++      info.pValues = &acquire.FenceValue;
+ 
+-    if (m_vkd->vkWaitSemaphores(m_vkd->device(), &info, -1)) {
+-      Logger::warn("DxvkKeyedMutex::AcquireSync: Failed to wait semaphore");
+-      return DXGI_ERROR_INVALID_CALL;
++      if (m_vkd->vkWaitSemaphores(m_vkd->device(), &info, -1)) {
++        Logger::warn("DxvkKeyedMutex::AcquireSync: Failed to wait semaphore");
++        return DXGI_ERROR_INVALID_CALL;
++      }
+     }
+ 
+     m_fenceValue = acquire.FenceValue;
+@@ -90,19 +97,22 @@ namespace dxvk {
+     if (!m_owned.load(std::memory_order_acquire))
+       return DXGI_ERROR_INVALID_CALL;
+ 
+-    VkSemaphoreSignalInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO };
+-    info.semaphore = m_fence->handle();
+-    info.value = m_fenceValue + 1;
++    // D3D11 waits for the resource before handing ownership back to KMT.
++    if (m_fence) {
++      VkSemaphoreSignalInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO };
++      info.semaphore = m_fence->handle();
++      info.value = m_fenceValue + 1;
+ 
+-    if (m_vkd->vkSignalSemaphore(m_vkd->device(), &info)) {
+-      Logger::warn("D3D11DXGIKeyedMutex::ReleaseSync: Failed to signal semaphore");
+-      return DXGI_ERROR_INVALID_CALL;
++      if (m_vkd->vkSignalSemaphore(m_vkd->device(), &info)) {
++        Logger::warn("D3D11DXGIKeyedMutex::ReleaseSync: Failed to signal semaphore");
++        return DXGI_ERROR_INVALID_CALL;
++      }
+     }
+ 
+     D3DKMT_RELEASEKEYEDMUTEX release = { };
+     release.hKeyedMutex = m_kmtLocal;
+     release.Key = key;
+-    release.FenceValue = m_fenceValue + 1;
++    release.FenceValue = m_fence ? m_fenceValue + 1 : 0;
+ 
+     if (D3DKMTReleaseKeyedMutex(&release)) {
+       Logger::warn("D3D11DXGIKeyedMutex::ReleaseSync: Failed to release mutex.");
+-- 
+2.56.0
+
