@@ -380,6 +380,29 @@ xtool runs: the per-target `-r` steps go to `ld64.lld`, every final link to ld64
 - **Deployment target.** iOS 26.0, so a phone on any iOS 26 installs it; only iOS 27.0
   is tested ([DEVICE.md](DEVICE.md#known-good-ios-versions)). The pinned SDK accepts up to 26.5.
 
+## 手動建立未簽名 IPA
+
+本分支的 [Build unsigned IPA](../.github/workflows/ipa.yml) 只接受手動執行。
+一般推送與 PR 不會觸發打包。GitHub 負責排程和保存下載檔，編譯工作由
+標籤為 `playport-linux-x64` 的專用 Linux x86-64 runner 執行。
+
+1. 準備隔離的建置主機，按本頁 Prerequisites 安裝工具鏈與 SDK。建議冷建置
+   預留至少 60 GiB 可用空間。可在主機直接安裝，或讓 runner 帳戶使用
+   已備妥的 `playport` Distrobox 容器。若有 `distrobox` 指令，工作流程會進入該容器。
+   依 [打包腳本](../build/ci-ipa.sh) 的預設路徑安裝，或在建置環境設定
+   `LLVM_MINGW` 與 `DARWIN_SDK`。先確認同一帳戶可執行未簽名建置。
+2. 在 GitHub 的 Settings → Actions → Runners 設定專用 runner，加入上述標籤。
+   使用獨立工作目錄，checkout 會清理該目錄。請勿直接使用個人開發目錄。
+   公開儲存庫宜使用可拋棄的隔離主機，限制可使用 runner 的工作流程。
+   不要把日常使用的電腦、個人憑證、配對檔或遊戲存檔暴露給工作。
+3. 預設分支也要包含相同路徑的工作流程，GitHub 才會顯示手動執行按鈕。
+   在 Kao953/playport 的 Actions → Build unsigned IPA → Run workflow
+   選擇 `steam-api-choice-in-release`。其他分支會略過建置。
+4. 成功後在該次執行的 Artifacts 下載 `Playport-unsigned-<commit>`。
+   解壓縮後執行 `sha256sum -c SHA256SUMS`，再用 AltStore 安裝 IPA。
+   工作流程設定保存七天，不會建立 GitHub Release。
+   下載權限跟隨儲存庫，公開專案的產物也可能被其他人下載。
+
 ## Public CI and publication preparation
 
 [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) is
@@ -392,11 +415,11 @@ submodule are explicitly skipped; the default CI checkout does not populate it.
 run trees (`$PLAYPORT_RUN/fex`, `$PLAYPORT_RUN/pe/wine`), so CI reports it skipped.
 An adoption marker is a source check, not a legal-clearance decision.
 
-The workflow uses hosted Linux runners, a commit-pinned checkout with persisted
+The checks workflow uses hosted Linux runners, a commit-pinned checkout with persisted
 credentials disabled, and read-only repository permissions. It has no signing
 secrets, app/runtime build, install/device steps, cache or artifact uploads,
 release steps or reusable workflows. Official signed IPAs must not be published
-through GitHub, including public Actions artifacts. For simplicity, this CI
+through GitHub, including public Actions artifacts. The checks workflow
 uploads **no artifacts at all**, even renamed archives or build directories.
 Recipients' licence rights to redistribute their copies are unaffected.
 
@@ -409,7 +432,7 @@ trying to recognise all possible upload commands or artifact suffixes. It is a
 regression gate, not protection against an editor who also changes the gate,
 repository settings, compromised actions or upload code added to tested scripts.
 
-Build and device gates remain local workstation checks; green public CI does
+The manual IPA build is separate. Device gates remain local. Green public CI does
 not prove that this commit builds/runs on iOS, that collected notices are
 complete, or that a recipient can rebuild/relink the delivered app. Source
 publication needs approved history, provenance and remote review; an IPA needs

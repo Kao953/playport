@@ -4,7 +4,7 @@
 Approve each entire executable workflow, not an upload-command/suffix denylist.
 New jobs/actions/scripts/permissions must be reviewed here as well as in YAML.
 checks.yml tests the source; pages.yml publishes site/ (the landing page) and
-nothing else.
+nothing else. ipa.yml packages an unsigned build on manual dispatch.
 This cannot defend against changes to this test or uploads hidden in tested code.
 """
 
@@ -76,7 +76,44 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 """
-APPROVED = {"checks.yml": APPROVED_CHECKS, "pages.yml": APPROVED_PAGES}
+APPROVED_IPA = """name: Build unsigned IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playport-ipa
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'Kao953/playport' && github.ref == 'refs/heads/steam-api-choice-in-release'
+    runs-on: playport-linux-x64
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Build and verify unsigned release
+        shell: bash
+        run: |
+          if command -v distrobox >/dev/null; then
+            distrobox enter playport -- bash build/ci-ipa.sh
+          else
+            bash build/ci-ipa.sh
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Playport-unsigned-${{ github.sha }}
+          path: |
+            .work/ipa-download/Playport-*-release-unsigned-*.ipa
+            .work/ipa-download/SHA256SUMS
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 7
+"""
+APPROVED = {"checks.yml": APPROVED_CHECKS, "pages.yml": APPROVED_PAGES, "ipa.yml": APPROVED_IPA}
 
 
 def executable_lines(text):
@@ -91,7 +128,7 @@ def workflow_problems(directory):
         return ["workflow directory must be a regular directory"]
     entries = sorted(directory.iterdir())
     if [entry.name for entry in entries] != sorted(APPROVED):
-        return ["only the reviewed checks.yml and pages.yml workflows are allowed"]
+        return ["only the reviewed checks.yml, pages.yml and ipa.yml workflows are allowed"]
     for workflow in entries:
         name = workflow.name
         if workflow.is_symlink() or not workflow.is_file():
@@ -106,7 +143,7 @@ def workflow_problems(directory):
 
 
 class PublicCI(unittest.TestCase):
-    def test_repository_workflows_are_source_only(self):
+    def test_repository_workflows_match_policy(self):
         self.assertEqual(workflow_problems(REPO / ".github/workflows"), [])
 
 
@@ -122,6 +159,15 @@ class PolicyRegressions(unittest.TestCase):
         self.workflow.write_text(APPROVED_CHECKS, encoding="utf-8")
         self.pages = self.directory / "pages.yml"
         self.pages.write_text(APPROVED_PAGES, encoding="utf-8")
+
+        self.ipa = self.directory / "ipa.yml"
+        self.ipa.write_text(APPROVED_IPA, encoding="utf-8")
+
+    def test_ipa_cannot_run_on_push_or_upload_the_build_tree(self):
+        for old, new in (("workflow_dispatch:", "push:"), ("contents: read", "contents: write"),
+                         (".work/ipa-download/Playport-*-release-unsigned-*.ipa", ".work/")):
+            self.ipa.write_text(APPROVED_IPA.replace(old, new), encoding="utf-8")
+            self.assertTrue(workflow_problems(self.directory))
 
     def reject(self, text):
         self.workflow.write_text(text, encoding="utf-8")
