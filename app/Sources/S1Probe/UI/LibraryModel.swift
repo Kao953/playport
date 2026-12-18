@@ -374,7 +374,9 @@ final class LibraryModel: ObservableObject {
             tickets = session.broker
             if case .notOwned = session { owned = false }
         }
+        // The game's language, else the global default, else English (decisions 0186, 0220).
         let gameLanguage = LaunchSettingsStore.shared.settings(for: t.id).gameLanguage
+            ?? LaunchSettingsStore.shared.global.gameLanguage
         let steamAPI = t.appID.map { app in
             LaunchCoordinator.SteamAPI(appID: app, root: Self.paths.games.appendingPathComponent(t.installDir, isDirectory: true),
                                        mode: settings.steamAPI,

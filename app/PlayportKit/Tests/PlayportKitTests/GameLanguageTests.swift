@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import PlayportKit
 
-/// A game's Steam language (decision 0186): saved per game, and named on its page.
+/// A game's Steam language (decisions 0186, 0220): saved per game over a global default.
 final class GameLanguageTests: XCTestCase {
     func testAGamesLanguageRoundTripsAndCountsAsSet() throws {
         var s = LaunchSettings()
@@ -18,6 +18,16 @@ final class GameLanguageTests: XCTestCase {
         let old = try JSONDecoder().decode(LaunchSettings.self, from: Data(#"{"arguments":"-dx11"}"#.utf8))
         XCTAssertNil(old.gameLanguage)
         XCTAssertEqual(old.arguments, "-dx11")
+    }
+
+    func testTheGamesLanguageWinsOverTheGlobalDefaultElseEnglish() {
+        var global = LaunchSettings()
+        XCTAssertEqual(LaunchSettings.resolve(game: nil, global: global).gameLanguage, "english")
+        global.gameLanguage = "tchinese"
+        XCTAssertEqual(LaunchSettings.resolve(game: nil, global: global).gameLanguage, "tchinese")
+        var game = LaunchSettings()
+        game.gameLanguage = "japanese"
+        XCTAssertEqual(LaunchSettings.resolve(game: game, global: global).gameLanguage, "japanese")
     }
 
     func testNamesAreShownAndUnknownCodesStayAsTheyAre() {

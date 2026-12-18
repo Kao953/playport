@@ -1,0 +1,31 @@
+From da6069a407a3e51541460cffc2648a6215236a09 Mon Sep 17 00:00:00 2001
+From: The Playport authors <dev@playport.dev>
+Date: Fri, 18 Dec 2026 10:17:11 +0800
+Subject: [PATCH] win32u: always create an OpenGL 3.1 context in the
+ compatibility profile
+
+A 3.1 context asked for with no flags is a legacy context: Windows gives it the compatibility profile and GL_ARB_compatibility, and Fate/stay night REMASTERED draws through deprecated features it asks for that way. Wine 11.20 only did this for 3.0 and below, so the game got a core context on the EGL route and presented black frames. This is WineHQ commit f4691495173c (wine-11.21, Wine-Bug 60283) taken onto the wine-11.20 pin; the next pin move drops it.
+
+Class: upstream-bug
+Evidence: log/Playport-report-app-2396980-20261218-101156.zip; docs/decisions/0217-opengl-31-contexts-are-compatibility.md
+Offered-upstream: yes
+---
+ dlls/win32u/opengl.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+index 540bcf65f1d..dbcf288cb30 100644
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -3059,7 +3059,7 @@ static struct opengl_context *win32u_context_create( HDC hdc, struct opengl_cont
+         attrs.flags &= WGL_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB;
+     }
+ 
+-    if ((attrs.major >= 0 && attrs.major < 3) || (attrs.major == 3 && attrs.minor == 0 && !attrs.flags))
++    if ((attrs.major >= 0 && attrs.major < 3) || (attrs.major == 3 && attrs.minor <= 1 && !attrs.flags))
+     {
+         WARN( "Ignoring legacy OpenGL version %d.%d\n", attrs.major, attrs.minor == -1 ? 0 : attrs.minor );
+         attrs.profile = WGL_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB;
+-- 
+2.56.0
+

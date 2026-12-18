@@ -283,13 +283,17 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         public var khronosVulkanLoader: Bool
         /// End the launcher the game's Play starts at the game's sign-in (decision 0130).
         public var endLauncherAfterSignIn: Bool
+        /// The Steam language told to the game: its own choice, else the
+        /// global default, else English (decisions 0186, 0220).
+        public var gameLanguage: String
 
         public init(screen: String?, aspect: ScreenAspect = .phone, frameLimit: Int, graphics: GraphicsBackend = .default,
                     arguments: [String] = [], steamAPI: SteamAPISwap.Mode = .emulated,
                     ordering: MemoryOrdering = MemoryOrdering(), maxInst: Int? = nil,
                     x87Reduced: Bool? = nil, diskCache: Bool? = nil, runtime: [String: String] = [:],
                     graphicsEnvironment: [String: String] = [:], windowsServices: Bool = false,
-                    jitPoolMB: Int? = nil, khronosVulkanLoader: Bool = false, endLauncherAfterSignIn: Bool = false) {
+                    jitPoolMB: Int? = nil, khronosVulkanLoader: Bool = false, endLauncherAfterSignIn: Bool = false,
+                    gameLanguage: String = SteamLanguage.fallback) {
             self.screen = screen
             self.aspect = aspect
             self.frameLimit = frameLimit
@@ -306,6 +310,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
             self.jitPoolMB = jitPoolMB
             self.khronosVulkanLoader = khronosVulkanLoader
             self.endLauncherAfterSignIn = endLauncherAfterSignIn
+            self.gameLanguage = gameLanguage
         }
 
         /// PLAYPORT_DLL_OVERLAY for this launch (wine_host.c, dll_overlay.h).
@@ -355,7 +360,8 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
                          graphicsEnvironment: graphicsEnvironment(game?.graphicsOptions ?? "") ?? [:],
                          windowsServices: game?.windowsServices ?? false, jitPoolMB: game?.jitPoolMB,
                          khronosVulkanLoader: game?.khronosVulkanLoader ?? false,
-                         endLauncherAfterSignIn: game?.endLauncherAfterSignIn ?? false)
+                         endLauncherAfterSignIn: game?.endLauncherAfterSignIn ?? false,
+                         gameLanguage: game?.gameLanguage ?? global.gameLanguage ?? SteamLanguage.fallback)
     }
 
     /// The resolutions the pickers offer, the same in every aspect ratio, as screen specs;

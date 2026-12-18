@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Playport authors <dev@playport.dev>
+Date: Fri, 18 Dec 2026 11:10:00 +0800
+Subject: [PATCH] msvcrt: Recover the exception base in the C++ catch search
+
+find_catch_block and find_catch_block4 take the base for the thrown
+exception type table from ExceptionInformation[3], which
+_CxxThrowException fills with RtlPcToFileHeader(type). When that
+lookup fails at throw time the base stays 0 and the catch search
+dereferences the type table RVA as an absolute address: Fate/stay
+night REMASTERED throws after its disclaimer screen and dies reading
+0x9380 in find_catch_block4.
+
+Recover the base from the exception type pointer in the handler when
+it arrives as 0. That lookup can fail the same way, so log the type
+pointer, its type table RVA and the catching frame, and fall back to
+the catching image base rather than dereferencing a bare RVA.
+
+Class: upstream-bug
+Evidence: log/Playport-report-app-2396980-20261218-103313.zip; log/Playport-report-app-2396980-20261218-110734.zip; log/Playport-report-app-2396980-20261218-123252.zip; log/Playport-report-app-2396980-20261218-132453.zip; docs/decisions/0218-catch-search-recovers-exception-base.md
+Offered-upstream: yes
+---
+ dlls/msvcrt/cpp.c      |  5 +++++
+ dlls/msvcrt/cxx.h      | 39 +++++++++++++++++++++++++++++++++++++++
+ dlls/msvcrt/except.c   | 19 ++++++++++++++++++-
+ dlls/msvcrt/handler4.c | 12 ++++++++++++
+ 4 files changed, 74 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/msvcrt/cpp.c b/dlls/msvcrt/cpp.c
+index c8537bda8f4..0ad84082d52 100644
+--- a/dlls/msvcrt/cpp.c
++++ b/dlls/msvcrt/cpp.c
+@@ -917,6 +917,10 @@ void WINAPI _CxxThrowException( void *object, const cxx_exception_type *type )
+     args[1] = (ULONG_PTR)object;
+     args[2] = (ULONG_PTR)type;
+     if (CXX_EXCEPTION_PARAMS == 4) args[3] = cxx_rva_base( type );
++    if (CXX_EXCEPTION_PARAMS == 4 && !args[3])
++    {
++        wine_dbg_printf( "[exc-base] throw with unknown base: object %p type %p\n", object, type );
++    }
+     for (;;) RaiseException( CXX_EXCEPTION, EXCEPTION_NONCONTINUABLE, CXX_EXCEPTION_PARAMS, args );
+ }
+ 
+@@ -940,6 +944,7 @@ int __cdecl _is_exception_typeof(const type_info *ti, EXCEPTION_POINTERS *ep)
+         {
+             const cxx_exception_type *et = (cxx_exception_type*)rec->ExceptionInformation[2];
+             uintptr_t base = (CXX_EXCEPTION_PARAMS == 4) ? rec->ExceptionInformation[3] : 0;
++            if (!base) base = cxx_recover_base( et );
+             const cxx_type_info_table *tit = cxx_rva( et->type_info_table, base );
+             int i;
+ 
+diff --git a/dlls/msvcrt/cxx.h b/dlls/msvcrt/cxx.h
+index 8887217c830..a49b88a146c 100644
+--- a/dlls/msvcrt/cxx.h
++++ b/dlls/msvcrt/cxx.h
+@@ -392,6 +392,40 @@ static inline uintptr_t cxx_rva_base( const void *ptr )
+     return (uintptr_t)RtlPcToFileHeader( (void *)ptr, &base );
+ }
+ 
++/* The base of the image containing ptr, for exception type tables.
++ * RtlPcToFileHeader misses images that are not in the loader's
++ * base-address index (guest x64 modules under an emulator), so fall
++ * back to scanning the PEB loader list for a containing image. */
++static inline uintptr_t cxx_recover_base( const void *ptr )
++{
++    uintptr_t base = cxx_rva_base( ptr );
++    const LIST_ENTRY *head, *entry;
++
++    if (base || !ptr) return base;
++    {
++        /* Guest images registered only as emulator intervals are in
++         * neither the loader index nor the PEB list, but they are
++         * still image allocations: the allocation base is the image
++         * base. */
++        MEMORY_BASIC_INFORMATION info;
++        if (!NtQueryVirtualMemory( NtCurrentProcess(), ptr, MemoryBasicInformation,
++                                   &info, sizeof(info), NULL )
++            && info.Type == MEM_IMAGE && info.AllocationBase
++            && *(const WORD *)info.AllocationBase == IMAGE_DOS_SIGNATURE)
++            return (uintptr_t)info.AllocationBase;
++    }
++    if (!NtCurrentTeb()->Peb->LdrData) return 0;
++    head = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList;
++    for (entry = head->Flink; entry != head; entry = entry->Flink)
++    {
++        const LDR_DATA_TABLE_ENTRY *mod = CONTAINING_RECORD( entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
++        uintptr_t mod_base = (uintptr_t)mod->DllBase;
++        if ((uintptr_t)ptr >= mod_base && (uintptr_t)ptr < mod_base + mod->SizeOfImage)
++            return mod_base;
++    }
++    return 0;
++}
++
+ static inline void *cxx_rva( unsigned int rva, uintptr_t base )
+ {
+     return (void *)(base + rva);
+@@ -404,6 +438,11 @@ static inline uintptr_t cxx_rva_base( const void *ptr )
+     return 0;
+ }
+ 
++static inline uintptr_t cxx_recover_base( const void *ptr )
++{
++    return 0;
++}
++
+ static inline void *cxx_rva( const void *ptr, uintptr_t base )
+ {
+     return (void *)ptr;
+diff --git a/dlls/msvcrt/except.c b/dlls/msvcrt/except.c
+index b70d74e5f69..0ab13ac5e01 100644
+--- a/dlls/msvcrt/except.c
++++ b/dlls/msvcrt/except.c
+@@ -283,6 +283,18 @@ static inline void find_catch_block(EXCEPTION_RECORD *rec, CONTEXT *context,
+     UINT i;
+     INT *unwind_help;
+ 
++    if (!exc_base && info)
++    {
++        exc_base = cxx_recover_base( info );
++        if (!exc_base)
++        {
++            wine_dbg_printf(
++                      "[exc-base] unknown: info %p type_info_table %#x image_base %Ix control_pc %Ix params %lu\n",
++                      info, info->type_info_table, dispatch->ImageBase, dispatch->ControlPc, rec->NumberParameters );
++            exc_base = dispatch->ImageBase;
++        }
++    }
++
+     data->processing_throw++;
+     for (i=descr->tryblock_count; i>0; i--)
+     {
+@@ -801,6 +813,7 @@ int CDECL __CxxExceptionFilter( EXCEPTION_POINTERS *ptrs, const type_info *ti, U
+     }
+ 
+     exc_base = rec->ExceptionInformation[3];
++    if (!exc_base) exc_base = cxx_recover_base( (void *)rec->ExceptionInformation[2] );
+     type = find_caught_type( (cxx_exception_type *)rec->ExceptionInformation[2], exc_base, ti, flags );
+     if (!type) return EXCEPTION_CONTINUE_SEARCH;
+ 
+@@ -971,7 +984,11 @@ void CDECL __DestructExceptionObject(EXCEPTION_RECORD *rec)
+     object = (void*)rec->ExceptionInformation[1];
+ 
+     if (info->destructor)
+-        call_dtor( cxx_rva( info->destructor, rec->ExceptionInformation[3] ), object );
++    {
++        uintptr_t base = rec->ExceptionInformation[3];
++        if (!base) base = cxx_recover_base( info );
++        call_dtor( cxx_rva( info->destructor, base ), object );
++    }
+     else if (info->flags & TYPE_FLAG_WINRT && *(IUnknown**)object)
+         IUnknown_Release( *(IUnknown**)object );
+ }
+diff --git a/dlls/msvcrt/handler4.c b/dlls/msvcrt/handler4.c
+index 0abc448ac9b..e5675e07edc 100644
+--- a/dlls/msvcrt/handler4.c
++++ b/dlls/msvcrt/handler4.c
+@@ -486,6 +486,18 @@ static inline void find_catch_block4(EXCEPTION_RECORD *rec, CONTEXT *context,
+     CONTEXT ctx;
+     UINT i, j;
+ 
++    if (!exc_base && info)
++    {
++        exc_base = cxx_recover_base( info );
++        if (!exc_base)
++        {
++            wine_dbg_printf(
++                      "[exc-base] unknown: info %p type_info_table %#x image_base %Ix control_pc %Ix params %lu\n",
++                      info, info->type_info_table, dispatch->ImageBase, dispatch->ControlPc, rec->NumberParameters );
++            exc_base = dispatch->ImageBase;
++        }
++    }
++
+     (*processing_throw)++;
+ 
+     if (trylevel == -2) trylevel = ip_to_state4( descr, dispatch, get_exception_pc(dispatch) );

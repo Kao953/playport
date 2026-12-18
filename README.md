@@ -243,6 +243,27 @@ searchable and filtered by first letter or status (its data is
 working or not? [Report it](https://github.com/playportdev/playport/issues/new?template=problem.yml)
 and it goes on the list.
 
+## Tested and fixed on this fork
+
+Games this fork (`steam-api-choice-in-release`) has fixed and verified on a
+phone, as of 2026-12-18. Details, symptoms and causes are in
+[`fixed-games.md`](fixed-games.md); decision numbers refer to
+[`docs/decisions/`](docs/decisions/).
+
+| Game | Steam App ID | Status | Decisions |
+| --- | --- | --- | --- |
+| CHRONO TRIGGER | 613830 | Playable | 0183, 0184, 0186, 0187 |
+| Resident Evil HD REMASTER | 304240 | Playable, mods work (Japanese voices, confirmed 2026-11-08) | 0188, 0189, 0200 |
+| Guilty Gear XX Accent Core Plus R | 348550 | Playable, saves work | 0190, 0192 |
+| Mega Man 11 | 742300 | Playable, saves work | 0192 |
+| Mega Man Legacy Collection 2 | 495050 | Playable | 0193, 0194, 0196 |
+| DRAGON QUEST VII Reimagined Demo | 2499870 | Playable, audio fixed (confirmed 2026-11-08) | 0197, 0198, 0199 |
+| アライさんマンション探索ゲーム～Incarnation～ | 4293310 | Playable, music fixed (confirmed 2026-11-09) | 0204, 0205 |
+| Resident Evil 2 "R.P.D. Demo" | 1168280 | Playable on DXMT (confirmed 2026-11-24) | 0206 |
+| Yu-Gi-Oh! EARLY DAYS COLLECTION | 3013550 | Playable, Traditional Chinese and audio fixed (confirmed 2026-11-26) | 0207-0211 |
+| PUKEY GODDESS SHOT TRICK | 4150720 | Playable; re-verified 2026-12-18 after the game's update to Steam build 27430232 | 0214, 0215, 0216 |
+| Fate/stay night REMASTERED | 2396980 | Playable (confirmed 2026-12-18, including background/foreground restore) | 0217, 0218, 0219 |
+
 ## Reporting a problem
 
 Open a [GitHub issue](https://github.com/playportdev/playport/issues/new/choose)

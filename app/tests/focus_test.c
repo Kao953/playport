@@ -3,7 +3,8 @@
  * focus_test.c — hio_focus.c on the Linux host (pp test): the guest window
  * Winios gives the foreground back to after a focus loss left none (WoW's
  * login screen after the Passwords sheet, fg 0 for good: PLA-516). The
- * window that lost focus while it can still be activated, else the topmost
+ * window that lost focus, even minimized by the game itself on the loss
+ * (the restore un-minimizes it: decision 0219), else the topmost
  * activatable window of its process, else the topmost of any, else none.
  */
 #include "host_io.h"
@@ -67,7 +68,11 @@ int main(void)
         CHECK(host_focus_pick(w, 3, GAME, game_pid) == 1);
     }
 
-    /* Hidden, minimized, WS_EX_NOACTIVATE and child-styled windows are passed over. */
+    /* Fate's case: the game minimized itself on the focus loss. The saved
+     * window is still the pick -- the restore SW_RESTOREs it -- even with
+     * another process's activatable window listed. Hidden, WS_EX_NOACTIVATE
+     * and child-styled windows are passed over, and so is a minimized
+     * window that is not the saved one. */
     {
         host_focus_window w[] = {
             { HIDDEN, game_pid, WS_POPUP, 0 },
@@ -76,8 +81,10 @@ int main(void)
             { GAME, game_pid, WS_VISIBLE | WS_CAPTION | WS_MINIMIZE, 0 },
             { LAUNCHER, launcher_pid, WS_VISIBLE | WS_CAPTION, 0 },
         };
-        CHECK(host_focus_pick(w, 5, GAME, game_pid) == 4);   /* none of the game's: any process's */
-        CHECK(host_focus_pick(w, 4, GAME, game_pid) == -1);  /* none at all */
+        CHECK(host_focus_pick(w, 5, GAME, game_pid) == 3);   /* the minimized saved window */
+        CHECK(host_focus_pick(w, 4, GAME, game_pid) == 3);   /* ... with nothing else listed */
+        CHECK(host_focus_pick(w, 5, NULL, game_pid) == 4);   /* not saved: minimized is passed over */
+        CHECK(host_focus_pick(w, 4, NULL, game_pid) == -1);  /* none at all */
     }
 
     /* The saved window is gone (not listed): the topmost of its process. */

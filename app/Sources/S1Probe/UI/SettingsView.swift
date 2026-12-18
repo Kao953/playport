@@ -312,6 +312,20 @@ private struct GraphicsSettings: View {
                                     defaultValue: GraphicsBackend.default)
         valueRow("graphics", "Direct3D", "Vulkan, or DXMT for Direct3D 10 and 11", backends,
                  name: LaunchSettingsText.graphics, value: global.graphics)
+        PadRow(id: "set:gameLanguage", title: "Default game language",
+               subtitle: "The language Steam reports to every game without its own",
+               value: SteamLanguage.name(launchSettings.global.gameLanguage ?? SteamLanguage.fallback),
+               accessory: .chevron, hint: "Change") {
+            PadModal.shared.picker(
+                title: "Default game language", context: "Settings · Graphics",
+                note: "The language Steam reports to a game that has no Game language of its own, "
+                    + "as Steam's own language does on a PC. A game shows it only if it has that "
+                    + "language; some need its language files installed. From each game's next start.",
+                options: SteamLanguage.all.map { PadOption(id: $0.code, label: $0.name) },
+                selected: launchSettings.global.gameLanguage ?? SteamLanguage.fallback) {
+                launchSettings.global.gameLanguage = $0 == SteamLanguage.fallback ? nil : $0
+            }
+        }
         SettingsSwitchRow(id: "performanceOverlay", title: "Performance overlay",
                           subtitle: "Frame rate, frame time and the phone's temperature over a game",
                           on: $performanceOverlay)

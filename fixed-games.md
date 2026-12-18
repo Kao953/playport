@@ -1,6 +1,6 @@
 # Playport 分支：遊戲修正紀錄
 
-分支 `steam-api-choice-in-release`，整理日期 2026-12-14。
+分支 `steam-api-choice-in-release`，整理日期 2026-12-18。
 每項列出症狀、原因、修法，以及對應的決策紀錄（`docs/decisions/`）、patch 和 commit。
 「狀態」是最後一次在手機上測試的結果。
 
@@ -20,7 +20,8 @@
 | アライさんマンション探索ゲーム～Incarnation～ | 4293310 | 可玩，音樂正常（2026-11-09 確認） | 0204、0205 |
 | Resident Evil 2 "R.P.D. Demo" | 1168280 | 可玩（DXMT，2026-11-24 確認） | 0206 |
 | Yu-Gi-Oh! EARLY DAYS COLLECTION | 3013550 | 可玩，繁中正常，聲音正常（喇叭、有線、藍牙，2026-11-26 確認） | 0207–0211 |
-| PUKEY GODDESS SHOT TRICK | 4150720 | 初步實測可玩（2026-12-14） | 0214、0215 |
+| PUKEY GODDESS SHOT TRICK | 4150720 | 可玩（2026-12-18 官方更新後實測可開） | 0214、0215、0216 |
+| Fate/stay night REMASTERED | 2396980 | 可玩（2026-12-18 實測，含背景還原） | 0217、0218、0219 |
 | Resident Evil Requiem Demo | 4459100 | 放棄（保護程式要用 iOS 系統佔用的位址） | — |
 | FINAL FANTASY RESONANCE DEMO | 4474710 | 暫停（疑似 Denuvo 保護程式碼當機） | 0201、0202、0203 |
 | Shining Resonance Refrain | 809890 | 放棄 | 0191 |
@@ -208,6 +209,13 @@
 - 官方 2026-12-17 更新到 build `27430232` 後又停在 0 FPS：主程式換了，0214 的精確指紋對不上（log 顯示 `unmatched image, unchanged`），48 GiB 預留再次失敗。比對新舊主程式後確認配置器位置、12 個間距位置都沒變，只有位址位移的 byte 差異，所以給新版加了第二組指紋，舊版保留（決策 0216，madeira-unix 0301）。
 
 ---
+
+## Fate/stay night REMASTERED（2396980）
+
+**狀態**　2026-12-18 實測黑畫面約 2 FPS，商標 splash 後約 22 秒閃退（c0000005）；移植 Wine 11.21 修正（決策 0217）後同日實測畫面正常（drawable 1564x720 對齊），但免責告知頁結束後仍以同一個 c0000005 閃退（tid 0184，約 16.5 秒）。深挖結果：崩潰點是 Wine 的 `find_catch_block4`（vcruntime140_1+0x6b4c，`ldr w20,[x21],#4`），遊戲丟出 C++ 例外後，handler 用 exc_base=0 加上 type_info_table 的 RVA 0x9380 當絕對位址讀取而閃退；exc_base 應由 `_CxxThrowException` 以 `RtlPcToFileHeader(type)` 填入，疑似查不到丟出例外的模組而回傳 NULL。guest 模組（WebView2Loader、steam_api64 等）是 intervals-only，不在 Wine loader 索引也不在 PEB 清單，兩種查法都落空；修法（決策 0218，wine-pe 0073）改問記憶體管理員，以 image 的 AllocationBase（驗 MZ 簽名）回復 base，2026-12-18 實測可玩。背景還原另見決策 0219：遊戲進後台時自己最小化，focus picker 原本排除最小化視窗使 SW_RESTORE 永遠跑不到，修正後同日實測背景→前景畫面與聲音自動回來。
+
+- 黑畫面。這款是 OpenGL 遊戲，走 Mesa EGL/Zink 路線；它以無 flags 方式要求 OpenGL 3.1 context 並使用已棄用功能，Windows 會給 compatibility profile，Wine 11.20 只對 3.0 以下這樣做，於是拿到 core context、present 出黑幀。這是 Wine-Bug 60283，WineHQ 在 wine-11.21 修好（commit f4691495173c）；Playport 的 wine pin 是 11.20，先以 wine-unix 0209 移植該一行修正（決策 0217）。
+- splash 後閃退與黑畫面不同根源：黑畫面修好後免責頁仍以同一 c0000005 閃退，確認是上述例外 base 問題。
 
 ## FINAL FANTASY RESONANCE DEMO（4474710，暫停）
 

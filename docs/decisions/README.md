@@ -215,3 +215,7 @@ supersedes it.
 | [0214](0214-pukey-uses-a-24-gib-arena.md) | PUKEY GODDESS SHOT TRICK uses 48 pools of 512 MiB in a matched private image and a 24 GiB hold |
 | [0215](0215-keyed-mutexes-without-shared-fences.md) | DXVK keeps KMT ownership on shared keyed textures without a shared Vulkan timeline |
 | [0216](0216-pukey-arena-knows-build-27430232.md) | PUKEY's 24 GiB arena match gains build 27430232's fingerprint after the 2026-12-17 update unmatched it (amends 0214) |
+| [0217](0217-opengl-31-contexts-are-compatibility.md) | A flagless OpenGL 3.1 context is created in the compatibility profile, WineHQ f4691495173c from wine-11.21 onto the 11.20 pin (Fate/stay night REMASTERED presented black on EGL, Wine-Bug 60283) |
+| [0218](0218-catch-search-recovers-exception-base.md) | The C++ catch search recovers a missing exception base instead of dereferencing a bare RVA (Fate/stay night REMASTERED crashed after the disclaimer screen reading 0x9380) |
+| [0219](0219-focus-back-restores-a-minimized-window.md) | Focus back restores a window the game minimized on the focus loss (Fate/stay night REMASTERED stayed black and silent after backgrounding) |
+| [0220](0220-a-default-game-language.md) | A default game language in Settings under each game's own, instead of English for every game (amends 0186) |
