@@ -214,3 +214,4 @@ supersedes it.
 | [0213](0213-a-player-adds-fonts-to-the-prefix.md) | A game's page adds .ttf/.otf/.ttc fonts into the prefix's C:\windows\Fonts and its Fonts key, for every game, and removes them (CJK text drawn as boxes takes a player's font) |
 | [0214](0214-pukey-uses-a-24-gib-arena.md) | PUKEY GODDESS SHOT TRICK uses 48 pools of 512 MiB in a matched private image and a 24 GiB hold |
 | [0215](0215-keyed-mutexes-without-shared-fences.md) | DXVK keeps KMT ownership on shared keyed textures without a shared Vulkan timeline |
+| [0216](0216-pukey-arena-knows-build-27430232.md) | PUKEY's 24 GiB arena match gains build 27430232's fingerprint after the 2026-12-17 update unmatched it (amends 0214) |

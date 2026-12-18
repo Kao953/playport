@@ -22,7 +22,7 @@
     },
     "app-4150720": {
       "settings": {"runtime": "jumbo-mb=24576 pukey-binned3=1"},
-      "reason": "Build 27263398 reserves 48 GiB before its first frame. Its 48 allocator pools use a 512 MiB stride in the loaded image and share one 24 GiB reservation (decision 0214)."
+      "reason": "Builds 27263398 and 27430232 reserve 48 GiB before their first frame. Their 48 allocator pools use a 512 MiB stride in the loaded image and share one 24 GiB reservation (decisions 0214, 0216)."
     },
     "bnet-wow": {
       "settings": {"runtime": "env.FEX_HOSTFEATURES=disableafp,disableavx"},
