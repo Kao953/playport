@@ -219,3 +219,5 @@ supersedes it.
 | [0218](0218-catch-search-recovers-exception-base.md) | The C++ catch search recovers a missing exception base instead of dereferencing a bare RVA (Fate/stay night REMASTERED crashed after the disclaimer screen reading 0x9380) |
 | [0219](0219-focus-back-restores-a-minimized-window.md) | Focus back restores a window the game minimized on the focus loss (Fate/stay night REMASTERED stayed black and silent after backgrounding) |
 | [0220](0220-a-default-game-language.md) | A default game language in Settings under each game's own, instead of English for every game (amends 0186) |
+| [0221](0221-fate-extra-record-d3d11.md) | Fate/EXTRA Record DEMO launches with -d3d11: its Direct3D 12 first-launch shader compilation exits out of video memory around 78%, and reporting less video memory does not move the wall |
+| [0222](0222-client-mode-records-achievements.md) | The Steam client mode records achievements into the emulator's save file at StoreStats, so the existing sync uploads them; stats and Steam-side reads stay unserved (amends 0197) |

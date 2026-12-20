@@ -30,6 +30,9 @@ enum SteamClientHost {
         /// account holds grants it, so BIsSubscribedApp and the rest answer false, as Steam's would.
         var owned: Bool = true
         var appTicket: Secret<[UInt8]>?
+        /// The game's achievement names from the kept schema (decision 0222), for
+        /// GetNumAchievements and GetAchievementName; empty when none is kept.
+        var achievements: [(name: String, display: String)] = []
     }
 
     private static let lock = NSLock()
@@ -85,6 +88,13 @@ enum SteamClientHost {
         // A dev app has the shim trace every call (steamclient_trace.h: no secrets, bounded); a release app never does.
         h.pointee.trace = 1
         #endif
+        // The names field is the hello block's last PP_SC_ACHIEVEMENTS_MAX bytes;
+        // Swift imports a C array that size as a tuple it cannot take inout.
+        let names = Array(p.achievements.map(\.name).joined(separator: "\n").utf8.prefix(Int(PP_SC_ACHIEVEMENTS_MAX) - 1))
+        let field = UnsafeMutableRawPointer(h).advanced(by: MemoryLayout<pp_sc_hello>.size - Int(PP_SC_ACHIEVEMENTS_MAX))
+        field.initializeMemory(as: UInt8.self, repeating: 0, count: Int(PP_SC_ACHIEVEMENTS_MAX))
+        names.withUnsafeBytes { field.copyMemory(from: $0.baseAddress!, byteCount: names.count) }
+        h.pointee.achievement_count = UInt32(p.achievements.count)
         SteamClientHost.copy(p.personaName ?? "", into: &h.pointee.persona)
         SteamClientHost.copy(p.language, into: &h.pointee.language)
         SteamClientHost.log("client connected (protocol \(PP_SC_PROTOCOL)) for app \(p.appID): "
@@ -156,5 +166,11 @@ enum SteamClientHost {
         let line = String(cString: text)
         GameSocialClubEnd.noteSteamTrace(line)   // decision 0155's fallback detector
         SteamClientHost.log(line)
+        // An unlock the shim recorded toasts over the game (decision 0222).
+        if line.hasPrefix("achievement: SetAchievement "), line.contains("(recorded for the next sync)") {
+            let name = String(line.dropFirst("achievement: SetAchievement ".count).prefix { $0 != " " })
+            let display = SteamClientHost.current?.achievements.first { $0.name == name }?.display ?? name
+            DispatchQueue.main.async { MainActor.assumeIsolated { AchievementToast.show(display) } }
+        }
     }
 }

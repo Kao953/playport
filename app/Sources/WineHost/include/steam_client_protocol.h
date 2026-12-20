@@ -25,12 +25,13 @@
 #include <stdint.h>
 
 #define PP_SC_MAGIC 0x43535050u /* "PPSC" */
-#define PP_SC_PROTOCOL 2u   /* 2: HELLO carries `trace` */
+#define PP_SC_PROTOCOL 3u   /* 3: HELLO carries the achievement names (0222) */
 #define PP_SC_PERSONA_MAX 128
 #define PP_SC_LANGUAGE_MAX 32
 #define PP_SC_IDENTITY_MAX 256
 #define PP_SC_DATA_MAX 2560      /* GetTicketForWebApiResponse_t's buffer */
 #define PP_SC_LOG_MAX 240
+#define PP_SC_ACHIEVEMENTS_MAX 8192  /* achievement names, newline-separated */
 
 enum pp_sc_code {
     PP_SC_HELLO = 0,   /* pp_sc_hello: once, at the shim's first use */
@@ -75,6 +76,8 @@ typedef struct {
     uint32_t reserved;   /* 0: keeps the strings at the same offsets for x86-64 and i386 */
     char persona[PP_SC_PERSONA_MAX];    /* out: NUL-terminated UTF-8 */
     char language[PP_SC_LANGUAGE_MAX];  /* out: a Steam API language code, NUL-terminated */
+    uint32_t achievement_count;  /* out: names in `achievements` (the kept schema's, 0222) */
+    char achievements[PP_SC_ACHIEVEMENTS_MAX];  /* out: newline-separated, NUL-terminated */
 } pp_sc_hello;
 
 typedef struct {

@@ -24,6 +24,10 @@
       "settings": {"runtime": "jumbo-mb=24576 pukey-binned3=1"},
       "reason": "Builds 27263398 and 27430232 reserve 48 GiB before their first frame. Their 48 allocator pools use a 512 MiB stride in the loaded image and share one 24 GiB reservation (decisions 0214, 0216)."
     },
+    "app-4379410": {
+      "settings": {"graphics": "vulkan", "arguments": "-d3d11"},
+      "reason": "This game starts in Direct3D 12, whose first-launch shader compilation passes the app's memory limit around 78% and exits out of video memory. It also ships a Direct3D 11 renderer, which starts without that compilation, so it is launched with -d3d11 on the Vulkan layer (decision 0221)."
+    },
     "bnet-wow": {
       "settings": {"runtime": "env.FEX_HOSTFEATURES=disableafp,disableavx"},
       "reason": "The game's x86-64 client runs without AVX and takes its SSE paths: its start handles many exceptions, and the emulator does not keep the AVX registers' upper halves in an exception's context, so AVX code could resume with wrong values."

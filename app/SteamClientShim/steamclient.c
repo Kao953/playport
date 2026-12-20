@@ -118,7 +118,7 @@ static BOOL CALLBACK say_hello(INIT_ONCE *once, void *param, void **context)
     query_virtual_memory_fn query = ntdll ? (query_virtual_memory_fn)(void *)GetProcAddress(ntdll, "NtQueryVirtualMemory") : NULL;
     wine_unix_call_fn call = ntdll ? (wine_unix_call_fn)(void *)GetProcAddress(ntdll, "__wine_unix_call") : NULL;
     UINT64 h = 0;
-    pp_sc_hello hello;
+    static pp_sc_hello hello;   /* static: the block is too big for the stack (0222) */
     (void)once; (void)param; (void)context;
     started = GetTickCount64();
     if (!query || !call || query(GetCurrentProcess(), &__ImageBase, 1000 /* MemoryWineLoadUnixLib */, &h, sizeof(h), NULL) || !h)
@@ -129,7 +129,7 @@ static BOOL CALLBACK say_hello(INIT_ONCE *once, void *param, void **context)
     hello.version = PP_SC_PROTOCOL;
     unix_call = call;
     unix_handle = h;
-    if (call(h, PP_SC_HELLO, &hello) == PP_SC_OK && hello.version == PP_SC_PROTOCOL && hello.armed) snapshot = hello;
+    if (call(h, PP_SC_HELLO, &hello) == PP_SC_OK && hello.version == PP_SC_PROTOCOL && hello.armed) memcpy(&snapshot, &hello, sizeof(snapshot));
     return TRUE;
 }
 
@@ -142,6 +142,8 @@ static void hello(void) { InitOnceExecuteOnce(&hello_once, say_hello, NULL, NULL
 #define CB_ENCRYPTED_APP_TICKET 154  /* EncryptedAppTicketResponse_t */
 #define CB_CALL_COMPLETED 703        /* SteamAPICallCompleted_t */
 #define CB_USER_STATS_RECEIVED 1101  /* UserStatsReceived_t */
+#define CB_USER_STATS_STORED 1102    /* UserStatsStored_t */
+#define CB_USER_ACHIEVEMENT_STORED 1103  /* UserAchievementStored_t */
 #define ER_OK 1
 #define ER_FAIL 2
 #define ER_NO_CONNECTION 3
@@ -160,6 +162,8 @@ static int holding;
 static int32_t pipes;
 /* RequestCurrentStats asked: its UserStatsReceived_t is due (decision 0197). */
 static volatile LONG stats_due;
+/* StoreStats asked: its UserStatsStored_t is due (decision 0222). */
+static volatile LONG stats_stored_due;
 
 /* An at-once call result: SteamAPICallCompleted_t first, then its bytes (up to 32). The call
  * handle is known before the bytes, which may name it: `fill` writes them given the handle. */
@@ -231,6 +235,20 @@ static int next_callback(callback_msg *msg)
         msg->callback = CB_USER_STATS_RECEIVED;
         msg->param = current;
         msg->size = 24;
+        holding = 1;
+        return 1;
+    }
+    if (InterlockedExchange(&stats_stored_due, 0)) {
+        /* UserStatsStored_t: m_nGameID, m_eResult */
+        uint64_t game = app_id();
+        int32_t eresult = ER_OK;
+        memset(current, 0, sizeof(current));
+        memcpy(current, &game, 8);
+        memcpy(current + 8, &eresult, 4);
+        msg->user = 1;
+        msg->callback = CB_USER_STATS_STORED;
+        msg->param = current;
+        msg->size = 16;
         holding = 1;
         return 1;
     }
@@ -1332,8 +1350,270 @@ static uint8_t stats_RequestCurrentStats(iface *self)
 {
     (void)self;
     if (!snapshot.armed || !snapshot.logged_on) return 0;
+    say("achievement: RequestCurrentStats", NULL, NULL, NULL, NULL, NULL);
     InterlockedExchange(&stats_due, 1);
     return 1;
+}
+
+
+/* Achievements earned in the client mode (decision 0222, amending 0197): recorded
+ * in the emulator's save file (%APPDATA%\GSE Saves\<appid>\achievements.json, the
+ * folder rs_root's remote\ sits in), in its format, so the host's next stats sync
+ * uploads them to Steam as it does the emulator's. Nothing is served back beyond
+ * this play's own unlocks and what that file already holds; stats stay unserved. */
+
+#define ACH_MAX 256
+#define ACH_NAME 128
+static char ach_names[ACH_MAX][ACH_NAME];
+static int ach_count;   /* this play's unlocks, under lock */
+
+/* The save file's path; 0 when APPDATA or the app is unknown. */
+static int ach_path(WCHAR *out, int cap)
+{
+    char id[24];
+    int n = (int)GetEnvironmentVariableW(L"APPDATA", out, (DWORD)cap);
+    const char *a;
+    if (n <= 0 || n > cap - 64 || !app_id()) return 0;
+    for (const WCHAR *t = L"\\GSE Saves\\"; *t; t++) out[n++] = *t;
+    for (a = num(id, app_id()); *a; a++) out[n++] = (WCHAR)*a;
+    for (const WCHAR *t = L"\\achievements.json"; *t; t++) out[n++] = *t;
+    out[n] = 0;
+    return n;
+}
+
+/* A name the JSON below can hold as it is: Steam's achievement names are plain
+ * identifiers; anything else is refused rather than escaped wrong. */
+static int ach_name_ok(const char *name)
+{
+    size_t n = slen(name);
+    if (!n || n >= ACH_NAME) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+            return 0;
+    }
+    return 1;
+}
+
+static int ach_known_locked(const char *name)
+{
+    for (int i = 0; i < ach_count; i++)
+        if (same(ach_names[i], name)) return 1;
+    return 0;
+}
+
+/* The save file as text (HeapAlloc; the caller frees), or NULL when there is none. */
+static char *ach_read(uint32_t *size)
+{
+    WCHAR path[RS_PATH];
+    HANDLE h;
+    DWORD done = 0, cap;
+    char *buf;
+    *size = 0;
+    if (!ach_path(path, RS_PATH)) return NULL;
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    cap = GetFileSize(h, NULL);
+    if (cap == INVALID_FILE_SIZE || cap > 1048576) { CloseHandle(h); return NULL; }
+    buf = HeapAlloc(GetProcessHeap(), 0, cap + 1);
+    if (!buf) { CloseHandle(h); return NULL; }
+    if (cap && (!ReadFile(h, buf, cap, &done, NULL) || done != cap)) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        CloseHandle(h);
+        return NULL;
+    }
+    CloseHandle(h);
+    buf[cap] = 0;
+    *size = cap;
+    return buf;
+}
+
+/* Whether the save file already holds `name` earned: its quoted name, then
+ * "earned": true before the entry closes. The file is the emulator's and the
+ * host's own writing, both in that shape. */
+static int ach_in_file(const char *name)
+{
+    uint32_t size;
+    char *text = ach_read(&size), quoted[ACH_NAME + 2];
+    int found = 0;
+    size_t n = slen(name);
+    if (!text) return 0;
+    quoted[0] = '"';
+    memcpy(quoted + 1, name, n);
+    quoted[n + 1] = '"';
+    quoted[n + 2] = 0;
+    for (char *p = text; !found && *p; p++) {
+        if (!starts(p, quoted)) continue;
+        for (char *q = p + n + 2; *q && *q != '}'; q++)
+            if (starts(q, "\"earned\"")) {
+                while (*q && *q != ':' && *q != '}') q++;
+                while (*q == ':' || *q == ' ' || *q == '\t') q++;
+                found = starts(q, "true");
+                break;
+            }
+    }
+    HeapFree(GetProcessHeap(), 0, text);
+    return found;
+}
+
+/* Writes this play's unlocks into the save file, keeping every entry already
+ * there: new ones are added before the closing brace of the JSON object. */
+static int ach_flush_locked(void)
+{
+    WCHAR path[RS_PATH], tmp[RS_PATH + 8];
+    uint32_t size = 0;
+    char *text = ach_read(&size);
+    char entry[ACH_NAME + 64], stamp[24];
+    FILETIME ft;
+    ULARGE_INTEGER t;
+    HANDLE h;
+    DWORD done = 0;
+    int n, ok = 1, wrote = 0;
+    if (!ach_count) { if (text) HeapFree(GetProcessHeap(), 0, text); return 1; }
+    n = ach_path(path, RS_PATH);
+    if (!n) { if (text) HeapFree(GetProcessHeap(), 0, text); return 0; }
+    rs_folders(path);
+    memcpy(tmp, path, (size_t)n * sizeof(WCHAR));
+    for (const WCHAR *w = L".pptmp"; *w; w++) tmp[n++] = *w;
+    tmp[n] = 0;
+    h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { if (text) HeapFree(GetProcessHeap(), 0, text); return 0; }
+    GetSystemTimeAsFileTime(&ft);
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    num(stamp, (unsigned long long)(t.QuadPart / 10000000ull - 11644473600ull));
+    /* The old object without its closing brace (or an opening one alone). */
+    if (text && size) {
+        uint32_t end = size;
+        while (end && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n')) end--;
+        if (end && text[end - 1] == '}') end--;
+        while (end && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n')) end--;
+        ok = WriteFile(h, text, end, &done, NULL) && done == end;
+        wrote = end > 1;   /* more than "{" alone: entries follow a comma */
+        if (!end) ok = WriteFile(h, "{", 1, &done, NULL) && done == 1;
+    } else {
+        ok = WriteFile(h, "{", 1, &done, NULL) && done == 1;
+    }
+    for (int i = 0; ok && i < ach_count; i++) {
+        int m = 0;
+        const char *parts[5] = { wrote ? "," : "", "\n  \"", ach_names[i], "\": {\"earned\": true, \"earned_time\": ", stamp };
+        for (int j = 0; j < 5; j++)
+            for (const char *p = parts[j]; *p; p++) entry[m++] = *p;
+        entry[m++] = '}';
+        entry[m] = 0;
+        ok = WriteFile(h, entry, (DWORD)m, &done, NULL) && done == (DWORD)m;
+        wrote = 1;
+    }
+    if (ok) ok = WriteFile(h, "\n}\n", 3, &done, NULL) && done == 3;
+    CloseHandle(h);
+    if (text) HeapFree(GetProcessHeap(), 0, text);
+    if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING);
+    if (!ok) DeleteFileW(tmp);
+    if (ok) ach_count = 0;
+    return ok;
+}
+
+static uint8_t stats_SetAchievement(iface *self, const char *name)
+{
+    int fresh = 0;
+    (void)self;
+    if (!snapshot.armed || !snapshot.logged_on || !ach_name_ok(name)) return 0;
+    if (ach_in_file(name)) {   /* already recorded by an earlier play */
+        say("achievement: SetAchievement ", name, " (already in the save)", NULL, NULL, NULL);
+        return 1;
+    }
+    AcquireSRWLockExclusive(&lock);
+    if (!ach_known_locked(name) && ach_count < ACH_MAX) {
+        memcpy(ach_names[ach_count], name, slen(name) + 1);
+        ach_count++;
+        fresh = 1;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    say("achievement: SetAchievement ", name, fresh ? " (recorded for the next sync)" : " (already this play)", NULL, NULL, NULL);
+    return 1;
+}
+
+static uint8_t stats_GetAchievement(iface *self, const char *name, uint8_t *achieved)
+{
+    int known;
+    (void)self;
+    if (!achieved) return 0;
+    *achieved = 0;
+    if (!snapshot.armed || !snapshot.logged_on || !ach_name_ok(name)) return 0;
+    AcquireSRWLockExclusive(&lock);
+    known = ach_known_locked(name);
+    ReleaseSRWLockExclusive(&lock);
+    *achieved = (uint8_t)(known || ach_in_file(name));
+    say("achievement: GetAchievement ", name, *achieved ? " -> unlocked" : " -> locked", NULL, NULL, NULL);
+    return 1;
+}
+
+static uint8_t stats_ClearAchievement(iface *self, const char *name)
+{
+    /* An unlock already recorded or synced is not taken back (the sync only
+     * accumulates); clearing drops this play's not-yet-stored record. */
+    (void)self;
+    if (!snapshot.armed || !snapshot.logged_on || !ach_name_ok(name)) return 0;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < ach_count; i++)
+        if (same(ach_names[i], name)) {
+            ach_count--;
+            memcpy(ach_names[i], ach_names[ach_count], ACH_NAME);
+            break;
+        }
+    ReleaseSRWLockExclusive(&lock);
+    say("achievement: ClearAchievement ", name, NULL, NULL, NULL, NULL);
+    return 1;
+}
+
+static uint8_t stats_StoreStats(iface *self)
+{
+    int ok;
+    (void)self;
+    if (!snapshot.armed || !snapshot.logged_on) return 0;
+    AcquireSRWLockExclusive(&lock);
+    {
+        char count[24];
+        num(count, (unsigned long long)ach_count);
+        say("achievement: StoreStats, ", count, " unlock(s) to write", NULL, NULL, NULL);
+    }
+    ok = ach_flush_locked();
+    ReleaseSRWLockExclusive(&lock);
+    say("achievement: store ", ok ? "written" : "failed", NULL, NULL, NULL, NULL);
+    if (ok) InterlockedExchange(&stats_stored_due, 1);
+    return (uint8_t)ok;
+}
+
+
+/* The game's achievement names, as HELLO carried them (decision 0222): a game
+ * that asks how many there are first (PUKEY does) skips achievements at 0. */
+static uint32_t stats_GetNumAchievements(iface *self)
+{
+    char count[24];
+    (void)self;
+    if (!snapshot.armed || !snapshot.logged_on) return 0;
+    num(count, snapshot.achievement_count);
+    say("achievement: GetNumAchievements -> ", count, NULL, NULL, NULL, NULL);
+    return snapshot.achievement_count;
+}
+
+static const char *stats_GetAchievementName(iface *self, uint32_t index)
+{
+    static char name[ACH_NAME];
+    const char *p = snapshot.achievements;
+    (void)self;
+    name[0] = 0;
+    if (!snapshot.armed || index >= snapshot.achievement_count) return name;
+    for (uint32_t i = 0; i < index; i++) {
+        while (*p && *p != '\n') p++;
+        if (*p) p++;
+    }
+    for (int i = 0; p[i] && p[i] != '\n' && i < ACH_NAME - 1; i++) {
+        name[i] = p[i];
+        name[i + 1] = 0;
+    }
+    say("achievement: GetAchievementName -> ", name, NULL, NULL, NULL, NULL);
+    return name;
 }
 
 static const struct { const char *family, *method; void *fn; } served[] = {
@@ -1400,6 +1680,12 @@ static const struct { const char *family, *method; void *fn; } served[] = {
     { "ISteamApps", "BIsTimedTrial", (void *)client_false },
     { "ISteamFriends", "GetPersonaName", (void *)friends_GetPersonaName },
     { "ISteamUserStats", "RequestCurrentStats", (void *)stats_RequestCurrentStats },
+    { "ISteamUserStats", "SetAchievement", (void *)stats_SetAchievement },
+    { "ISteamUserStats", "GetAchievement", (void *)stats_GetAchievement },
+    { "ISteamUserStats", "ClearAchievement", (void *)stats_ClearAchievement },
+    { "ISteamUserStats", "StoreStats", (void *)stats_StoreStats },
+    { "ISteamUserStats", "GetNumAchievements", (void *)stats_GetNumAchievements },
+    { "ISteamUserStats", "GetAchievementName", (void *)stats_GetAchievementName },
     { "ISteamFriends", "GetPersonaState", (void *)friends_GetPersonaState },
     { "ISteamFriends", "GetFriendCount", (void *)client_false },
     { "ISteamFriends", "GetFriendPersonaName", (void *)friends_GetFriendPersonaName },

@@ -262,9 +262,14 @@ enum LaunchCoordinator {
         } catch {
             log("steamclient: not placed (\(error)); the game's steam_api finds no Steam client")
         }
+        // The achievement names from the kept schema (decision 0222): a game that
+        // asks GetNumAchievements first (PUKEY does) skips achievements at 0.
+        let names = settings?.files["achievements.json"]
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }?
+            .compactMap { e in (e["name"] as? String).map { (name: $0, display: e["displayName"] as? String ?? $0) } } ?? []
         return SteamClientHost.Play(appID: s.appID, steamID: settings?.steamID, personaName: settings?.personaName,
                                     language: settings?.language ?? "english", tickets: s.tickets, owned: s.owned,
-                                    appTicket: s.ticket)
+                                    appTicket: s.ticket, achievements: names)
     }
 
     /// Takes the encrypted app ticket out of the game's emulator settings
