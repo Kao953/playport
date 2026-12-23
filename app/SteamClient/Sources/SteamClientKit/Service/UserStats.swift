@@ -57,9 +57,12 @@ public struct StatsSchema: Codable, Sendable, Equatable {
         /// `steamcdn-*.akamaihd.net`, `media.steampowered.com`); a bare hash
         /// (the CDN serves `<hash>.jpg` under the app) or a `.jpg`/`.png`
         /// file name in the same place; and those with the CDN's own leading
-        /// path (`apps/<appid>/<file>` or
-        /// `steamcommunity/public/images/apps/<appid>/<file>`), whose file
-        /// name is taken. Traversal, other schemes and foreign hosts refuse.
+        /// path (`community_assets/images/apps/<appid>/<file>`, the live
+        /// CDN path, or the legacy `steamcommunity/public/images/apps/…`),
+        /// whose file name is taken. A bare file name lands on the live
+        /// path: the legacy `cdn.akamai…/steamcommunity/public/…` URL the
+        /// schema's file names once implied now 404s (phone log,
+        /// 2026-12-23). Traversal, other schemes and foreign hosts refuse.
         public static func iconURL(_ value: String?, appID: UInt32) -> URL? {
             guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
             // Embedded image data, should Steam ever send it instead of a
@@ -88,6 +91,7 @@ public struct StatsSchema: Codable, Sendable, Equatable {
                 // itself spells, for this app, ending in the file name.
                 let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
                 let prefixes = [["apps", String(appID)],
+                                ["community_assets", "images", "apps", String(appID)],
                                 ["steamcommunity", "public", "images", "apps", String(appID)],
                                 ["images", "apps", String(appID)]]
                 guard let prefix = prefixes.first(where: { Array(parts.dropLast()) == $0 }),
@@ -105,7 +109,7 @@ public struct StatsSchema: Codable, Sendable, Equatable {
             guard !stem.isEmpty,
                   stem.unicodeScalars.allSatisfy({ ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "_-".unicodeScalars.contains($0) })
             else { return nil }
-            return URL(string: "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/\(appID)/\(file)")
+            return URL(string: "https://shared.akamai.steamstatic.com/community_assets/images/apps/\(appID)/\(file)")
         }
 
         /// The hosts Steam serves achievement and store images from.

@@ -63,7 +63,7 @@ final class UserStatsTests: XCTestCase {
     /// anything else refuses; locked prefers the grey icon.
     func testAchievementIconURLs() throws {
         let a = try testSchema().achievements[0]
-        let cdn = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/"
+        let cdn = "https://shared.akamai.steamstatic.com/community_assets/images/apps/367520/"
         XCTAssertEqual(a.iconURL(appID: 367520, unlocked: true)?.absoluteString, cdn + "aa11bb22.jpg")
         XCTAssertEqual(a.iconURL(appID: 367520, unlocked: false)?.absoluteString, cdn + "aa11bb22_gray.jpg",
                        "locked: the grey icon")
@@ -84,10 +84,19 @@ final class UserStatsTests: XCTestCase {
         XCTAssertEqual(url("steamcommunity/public/images/apps/367520/hh88.jpg"), cdn + "hh88.jpg")
         XCTAssertEqual(url("/steamcommunity/public/images/apps/367520/hh88_gray.jpg"), cdn + "hh88_gray.jpg")
         XCTAssertEqual(url("images/apps/367520/ii99"), cdn + "ii99.jpg", "a hash under the path gains .jpg")
+        // The live CDN path, relative and absolute (the legacy
+        // cdn.akamai…/steamcommunity/public/… URL 404s since 2026-12-23).
+        XCTAssertEqual(url("community_assets/images/apps/367520/jj00.jpg"), cdn + "jj00.jpg")
+        XCTAssertEqual(url("/community_assets/images/apps/367520/jj00_gray.jpg"), cdn + "jj00_gray.jpg")
+        XCTAssertEqual(url("https://shared.akamai.steamstatic.com/community_assets/images/apps/367520/kk11.jpg"),
+                       cdn + "kk11.jpg")
+        XCTAssertEqual(url("https://shared.cloudflare.steamstatic.com/community_assets/images/apps/367520/kk11.jpg"),
+                       "https://shared.cloudflare.steamstatic.com/community_assets/images/apps/367520/kk11.jpg")
         for bad in ["../secret", "a/b.jpg", "a\\b.jpg", "https://example.com/x.jpg",
                     "https://steamstatic.com.evil.example/x.jpg", "file:///etc/passwd",
                     "javascript:alert(1)", "", "  ", ".jpg", "a b.jpg",
                     "apps/999/gg77.jpg", "steamcommunity/public/images/apps/999/hh88.jpg",
+                    "community_assets/images/apps/999/jj00.jpg",
                     "apps/367520/../secret.jpg", "other/apps/367520/gg77.jpg",
                     "https://akamaihd.net/x.jpg", "https://evil-steamcdn-a.akamaihd.net.evil.example/x.jpg",
                     "https://media.steampowered.com.evil.example/x.jpg",
@@ -146,7 +155,7 @@ final class UserStatsTests: XCTestCase {
         let ach = try XCTUnwrap(try JSONSerialization.jsonObject(with: files["achievements.json"]!) as? [[String: Any]])
         XCTAssertEqual(ach.map { $0["name"] as? String }, ["ACH_FIRST", "ACH_SECRET", "ACH_LAST"])
         XCTAssertEqual(ach[1]["hidden"] as? String, "1")
-        let cdn = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/"
+        let cdn = "https://shared.akamai.steamstatic.com/community_assets/images/apps/367520/"
         XCTAssertEqual(ach[0]["icon"] as? String, cdn + "aa11bb22.jpg", "icons as full CDN URLs")
         XCTAssertEqual(ach[0]["icon_gray"] as? String, cdn + "aa11bb22_gray.jpg")
         XCTAssertNil(ach[1]["icon"], "no icon in the schema: no key")

@@ -19,7 +19,10 @@ node; Playport's parse dropped them.
   decodes). `iconURL(appID:unlocked:)` is the one place a value
   becomes a URL: a bare hash or `.jpg`/`.png` file name lands on
   Steam's public image CDN under the app
-  (`cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/<appid>/`),
+  (`shared.akamai.steamstatic.com/community_assets/images/apps/<appid>/`;
+  the legacy `cdn.akamai…/steamcommunity/public/…` path 404s, as
+  Gao's phone log showed 2026-12-23 — schema icons themselves
+  were fine, 35/35 bare hash file names),
   a full http(s) URL stands only on a `steamstatic.com` host, and
   path separators, traversal and other schemes refuse. Unlocked
   shows the colour icon, locked the grey one, each falling back
@@ -38,8 +41,8 @@ node; Playport's parse dropped them.
 - A hidden achievement still locked shows neither icon nor text,
   in the row or the detail: "Hidden achievement" and the lock.
 - Icons load through `AchievementIcons` (URLSession, memory and
-  disk cache under `art/achievements/<appid>/`, the akamai CDN
-  host retried once on cloudflare), not `AsyncImage`, which on
+  disk cache under `art/achievements/<appid>/`, each akamai CDN
+  host retried once on its cloudflare twin), not `AsyncImage`, which on
   the phone showed placeholders and said nothing. The stats sync
   log line carries `icons <usable>/<total>`, raw samples of the
   first three icon values (truncated, with full lengths) and the

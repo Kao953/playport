@@ -494,7 +494,7 @@ final class AchievementIcons: ObservableObject {
                     loader.failed.insert(key)
                     if loader.loggedApps.insert(appID).inserted {
                         SteamUILog.logger.warn("stats", "app \(appID): achievement icon failed: "
-                                               + "\(String(url.absoluteString.prefix(120))) \(why)")
+                                               + "\(url.absoluteString) \(why)")
                     }
                 }
             }
@@ -535,9 +535,13 @@ final class AchievementIcons: ObservableObject {
             return .success(image)
         }
         var hosts = [url]
-        if url.host == "cdn.akamai.steamstatic.com",
+        // The akamai host's cloudflare twin as the one retry, for both the
+        // live shared.* path and legacy cdn.* URLs.
+        let twins = ["cdn.akamai.steamstatic.com": "cdn.cloudflare.steamstatic.com",
+                     "shared.akamai.steamstatic.com": "shared.cloudflare.steamstatic.com"]
+        if let twin = url.host.flatMap({ twins[$0] }),
            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            parts.host = "cdn.cloudflare.steamstatic.com"
+            parts.host = twin
             if let retry = parts.url { hosts.append(retry) }
         }
         var last: LoadError = .transport(url, "no attempt")
