@@ -264,9 +264,19 @@ enum LaunchCoordinator {
         }
         // The achievement names from the kept schema (decision 0222): a game that
         // asks GetNumAchievements first (PUKEY does) skips achievements at 0.
+        // displayName/description are by-language dictionaries; the toast's
+        // text resolves in the play's language (decision 0223).
+        let language = settings?.language ?? "english"
         let names = settings?.files["achievements.json"]
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }?
-            .compactMap { e in (e["name"] as? String).map { (name: $0, display: e["displayName"] as? String ?? $0) } } ?? []
+            .compactMap { e -> (name: String, display: String, description: String)? in
+                guard let name = e["name"] as? String else { return nil }
+                let display = StatsSchema.Achievement.resolve(e["displayName"] as? [String: String] ?? [:],
+                                                              language: language, fallback: name)
+                let description = StatsSchema.Achievement.resolve(e["description"] as? [String: String] ?? [:],
+                                                                  language: language, fallback: "")
+                return (name: name, display: display, description: description)
+            } ?? []
         return SteamClientHost.Play(appID: s.appID, steamID: settings?.steamID, personaName: settings?.personaName,
                                     language: settings?.language ?? "english", tickets: s.tickets, owned: s.owned,
                                     appTicket: s.ticket, achievements: names)

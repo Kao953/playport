@@ -21,7 +21,7 @@ let schemaText = """
             "id" "4"
             "bits"
             {
-                "0" { "name" "ACH_FIRST" "bit" "0" "display" { "name" { "english" "First" "german" "Erste" "token" "#A" } "desc" { "english" "Do it once" } "hidden" "0" } }
+                "0" { "name" "ACH_FIRST" "bit" "0" "display" { "name" { "english" "First" "german" "Erste" "token" "#A" } "desc" { "english" "Do it once" } "hidden" "0" "icon" "aa11bb22" "icon_gray" "aa11bb22_gray.jpg" } }
                 "1" { "name" "ACH_SECRET" "bit" "1" "display" { "name" "Secret" "desc" "Hidden one" "hidden" "1" } }
                 "2" { "name" "ACH_LAST" "bit" "2" "display" { "name" { "english" "Last" } } }
             }
@@ -51,6 +51,87 @@ final class UserStatsTests: XCTestCase {
         XCTAssertTrue(s.achievements[1].hidden)
         XCTAssertEqual(s.achievements[0].text(s.achievements[0].displayName, language: "german"), "Erste")
         XCTAssertEqual(s.achievements[2].text(s.achievements[2].description), "ACH_LAST", "no description: the name")
+        XCTAssertEqual(s.achievements[0].icon, "aa11bb22")
+        XCTAssertEqual(s.achievements[0].iconGray, "aa11bb22_gray.jpg")
+        XCTAssertNil(s.achievements[1].icon, "no icon in the schema: none kept")
+        XCTAssertEqual(s.achievements[0].displayKeys, ["name", "desc", "hidden", "icon", "icon_gray"],
+                       "the display node's keys, for the sync diagnostic")
+    }
+
+    /// Icon values as URLs (decision 0224): a bare hash and a file name land
+    /// on Steam's image CDN under the app, a full steamstatic URL stands,
+    /// anything else refuses; locked prefers the grey icon.
+    func testAchievementIconURLs() throws {
+        let a = try testSchema().achievements[0]
+        let cdn = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/"
+        XCTAssertEqual(a.iconURL(appID: 367520, unlocked: true)?.absoluteString, cdn + "aa11bb22.jpg")
+        XCTAssertEqual(a.iconURL(appID: 367520, unlocked: false)?.absoluteString, cdn + "aa11bb22_gray.jpg",
+                       "locked: the grey icon")
+        func url(_ v: String?) -> String? { StatsSchema.Achievement.iconURL(v, appID: 367520)?.absoluteString }
+        XCTAssertEqual(url("cc33.png"), cdn + "cc33.png")
+        XCTAssertEqual(url("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/dd44.jpg"),
+                       "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/dd44.jpg")
+        XCTAssertEqual(url("https://shared.akamai.steamstatic.com/x/ee55.jpg"),
+                       "https://shared.akamai.steamstatic.com/x/ee55.jpg")
+        // Steam's other image hosts stand as full URLs.
+        for host in ["cdn.cloudflare.steamstatic.com", "steamcdn-a.akamaihd.net",
+                     "steamcdn-b.akamaihd.net", "media.steampowered.com"] {
+            XCTAssertEqual(url("https://\(host)/steamcommunity/public/images/apps/367520/ff66.jpg"),
+                           "https://\(host)/steamcommunity/public/images/apps/367520/ff66.jpg", host)
+        }
+        // The CDN's own leading path, relative: the file name is taken.
+        XCTAssertEqual(url("apps/367520/gg77.jpg"), cdn + "gg77.jpg")
+        XCTAssertEqual(url("steamcommunity/public/images/apps/367520/hh88.jpg"), cdn + "hh88.jpg")
+        XCTAssertEqual(url("/steamcommunity/public/images/apps/367520/hh88_gray.jpg"), cdn + "hh88_gray.jpg")
+        XCTAssertEqual(url("images/apps/367520/ii99"), cdn + "ii99.jpg", "a hash under the path gains .jpg")
+        for bad in ["../secret", "a/b.jpg", "a\\b.jpg", "https://example.com/x.jpg",
+                    "https://steamstatic.com.evil.example/x.jpg", "file:///etc/passwd",
+                    "javascript:alert(1)", "", "  ", ".jpg", "a b.jpg",
+                    "apps/999/gg77.jpg", "steamcommunity/public/images/apps/999/hh88.jpg",
+                    "apps/367520/../secret.jpg", "other/apps/367520/gg77.jpg",
+                    "https://akamaihd.net/x.jpg", "https://evil-steamcdn-a.akamaihd.net.evil.example/x.jpg",
+                    "https://media.steampowered.com.evil.example/x.jpg",
+                    "https://user@cdn.akamai.steamstatic.com/x.jpg"] {
+            XCTAssertNil(url(bad), "refused: \(bad)")
+        }
+        XCTAssertNil(url(nil))
+        var colourOnly = a
+        colourOnly.iconGray = nil
+        XCTAssertEqual(colourOnly.iconURL(appID: 367520, unlocked: false)?.absoluteString, cdn + "aa11bb22.jpg",
+                       "locked without a grey icon: the colour one")
+        var greyOnly = a
+        greyOnly.icon = "not a hash!"
+        XCTAssertEqual(greyOnly.iconURL(appID: 367520, unlocked: true)?.absoluteString, cdn + "aa11bb22_gray.jpg",
+                       "an unusable colour icon falls back to the grey one")
+        // Embedded image data: a base64 data URI, or a bare base64 blob
+        // long enough to be an image, decoding to JPEG/PNG magic.
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0] + [UInt8](repeating: 0, count: 300)).base64EncodedString()
+        XCTAssertEqual(url("data:image/jpeg;base64," + jpeg), "data:image/jpeg;base64," + jpeg)
+        XCTAssertEqual(url(jpeg), "data:image/jpeg;base64," + jpeg, "a bare base64 image")
+        let png = Data([0x89, 0x50, 0x4E, 0x47] + [UInt8](repeating: 0, count: 300)).base64EncodedString()
+        XCTAssertEqual(url("data:image/png;base64," + png), "data:image/png;base64," + png)
+        let notImage = Data([UInt8](repeating: 0x41, count: 400)).base64EncodedString()
+        for bad in ["data:text/html;base64,PHNjcmlwdD4=", "data:image/gif;base64,R0lGODlh",
+                    "data:image/jpeg;base64," + notImage, notImage,
+                    "data:image/jpeg;base64,not!base64!", "data:image/jpeg," + jpeg] {
+            XCTAssertNil(url(bad), "refused embedded data: \(bad.prefix(40))")
+        }
+    }
+
+    /// The toast's text resolution (decision 0223): the play's language, else
+    /// English, else any language carried, else the fallback; empties absent.
+    func testAchievementTextResolution() {
+        func resolve(_ field: [String: String], language: String, fallback: String) -> String {
+            StatsSchema.Achievement.resolve(field, language: language, fallback: fallback)
+        }
+        let name = ["english": "First Toast", "tchinese": "初次乾杯"]
+        XCTAssertEqual(resolve(name, language: "tchinese", fallback: "TROPHY_01"), "初次乾杯")
+        XCTAssertEqual(resolve(name, language: "japanese", fallback: "TROPHY_01"), "First Toast")
+        XCTAssertEqual(resolve(["german": "Erste"], language: "tchinese", fallback: "TROPHY_01"), "Erste")
+        XCTAssertEqual(resolve([:], language: "tchinese", fallback: "TROPHY_01"), "TROPHY_01")
+        XCTAssertEqual(resolve(["tchinese": "", "english": "First Toast"], language: "tchinese", fallback: "TROPHY_01"),
+                       "First Toast", "an empty translation is absent")
+        XCTAssertEqual(resolve([:], language: "tchinese", fallback: ""), "", "no description: empty, not the name")
     }
 
     func testUnlocksAreBitsOfTheBlock() throws {
@@ -61,10 +142,15 @@ final class UserStatsTests: XCTestCase {
     }
 
     func testTheEmulatorsSchemaFiles() throws {
-        let files = EmulatorStats.schemaFiles(try testSchema())
+        let files = EmulatorStats.schemaFiles(try testSchema(), appID: 367520)
         let ach = try XCTUnwrap(try JSONSerialization.jsonObject(with: files["achievements.json"]!) as? [[String: Any]])
         XCTAssertEqual(ach.map { $0["name"] as? String }, ["ACH_FIRST", "ACH_SECRET", "ACH_LAST"])
         XCTAssertEqual(ach[1]["hidden"] as? String, "1")
+        let cdn = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/367520/"
+        XCTAssertEqual(ach[0]["icon"] as? String, cdn + "aa11bb22.jpg", "icons as full CDN URLs")
+        XCTAssertEqual(ach[0]["icon_gray"] as? String, cdn + "aa11bb22_gray.jpg")
+        XCTAssertNil(ach[1]["icon"], "no icon in the schema: no key")
+        XCTAssertNil(ach[1]["icon_gray"])
         XCTAssertEqual((ach[0]["displayName"] as? [String: String])?["german"], "Erste")
         let stats = try XCTUnwrap(try JSONSerialization.jsonObject(with: files["stats.json"]!) as? [[String: Any]])
         XCTAssertEqual(stats.map { $0["type"] as? String }, ["int", "float", "avgrate"])

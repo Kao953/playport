@@ -23,6 +23,15 @@ public struct SteamAppInfo: Sendable, Codable, Equatable {
         public var capsule2x: String?
         public var hero: String?
         public var header: String?
+        /// Every language PICS lists for each asset, by Steam language code
+        /// (`tchinese`, …; decision 0223): the fields above stay the English
+        /// path. Nil in a cache written before these were read; a fresh
+        /// parse always sets them (empty when PICS lists no such asset), so
+        /// nil marks the cache stale (SteamService.cachedGames).
+        public var capsuleByLanguage: [String: String]? = nil
+        public var capsule2xByLanguage: [String: String]? = nil
+        public var heroByLanguage: [String: String]? = nil
+        public var headerByLanguage: [String: String]? = nil
     }
 
     public var appID: UInt32
@@ -98,10 +107,23 @@ public struct SteamAppInfo: Sendable, Codable, Equatable {
         func english(_ node: KeyValue?) -> String? {
             nonEmpty(node?["english"]?.value ?? node?.children.first?.value)
         }
+        /// All of an asset node's language children (decision 0223); never nil,
+        /// so a fresh parse is told from a cache that predates localized art.
+        func byLanguage(_ node: KeyValue?) -> [String: String] {
+            var out: [String: String] = [:]
+            for child in node?.children ?? [] {
+                if let v = nonEmpty(child.value) { out[child.name.lowercased()] = v }
+            }
+            return out
+        }
         let art = Art(capsule: english(full?.path("library_capsule", "image")),
                       capsule2x: english(full?.path("library_capsule", "image2x")),
                       hero: english(full?.path("library_hero", "image")),
-                      header: english(common?["header_image"]))
+                      header: english(common?["header_image"]),
+                      capsuleByLanguage: byLanguage(full?.path("library_capsule", "image")),
+                      capsule2xByLanguage: byLanguage(full?.path("library_capsule", "image2x")),
+                      heroByLanguage: byLanguage(full?.path("library_hero", "image")),
+                      headerByLanguage: byLanguage(common?["header_image"]))
         return SteamAppInfo(
             appID: appID, name: common?["name"]?.value ?? "App \(appID)", type: common?["type"]?.value ?? "?",
             developer: association("developer") ?? app.path("extended", "developer")?.value,

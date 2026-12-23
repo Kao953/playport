@@ -32,7 +32,9 @@ enum SteamClientHost {
         var appTicket: Secret<[UInt8]>?
         /// The game's achievement names from the kept schema (decision 0222), for
         /// GetNumAchievements and GetAchievementName; empty when none is kept.
-        var achievements: [(name: String, display: String)] = []
+        /// Display and description are resolved in the play's language for the
+        /// toast (decision 0223).
+        var achievements: [(name: String, display: String, description: String)] = []
     }
 
     private static let lock = NSLock()
@@ -166,11 +168,18 @@ enum SteamClientHost {
         let line = String(cString: text)
         GameSocialClubEnd.noteSteamTrace(line)   // decision 0155's fallback detector
         SteamClientHost.log(line)
-        // An unlock the shim recorded toasts over the game (decision 0222).
+        // An unlock the shim recorded toasts over the game (decision 0222),
+        // with its name and description in the play's language (0223).
         if line.hasPrefix("achievement: SetAchievement "), line.contains("(recorded for the next sync)") {
             let name = String(line.dropFirst("achievement: SetAchievement ".count).prefix { $0 != " " })
-            let display = SteamClientHost.current?.achievements.first { $0.name == name }?.display ?? name
-            DispatchQueue.main.async { MainActor.assumeIsolated { AchievementToast.show(display) } }
+            let play = SteamClientHost.current
+            let entry = play?.achievements.first { $0.name == name }
+            let display = entry?.display ?? name
+            let description = entry?.description ?? ""
+            let language = play?.language ?? "english"
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { AchievementToast.show(display, description: description, language: language) }
+            }
         }
     }
 }

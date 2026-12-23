@@ -221,3 +221,5 @@ supersedes it.
 | [0220](0220-a-default-game-language.md) | A default game language in Settings under each game's own, instead of English for every game (amends 0186) |
 | [0221](0221-fate-extra-record-d3d11.md) | Fate/EXTRA Record DEMO launches with -d3d11: its Direct3D 12 first-launch shader compilation exits out of video memory around 78%, and reporting less video memory does not move the wall |
 | [0222](0222-client-mode-records-achievements.md) | The Steam client mode records achievements into the emulator's save file at StoreStats, so the existing sync uploads them; stats and Steam-side reads stay unserved (amends 0197) |
+| [0223](0223-artwork-and-achievement-text-follow-the-game-language.md) | Covers are fetched in the default game language and the achievement toast shows the name and description in the play's language, instead of English art and the raw achievement name (amends 0220, 0222) |
+| [0224](0224-an-achievement-opens-to-its-icon-and-full-text.md) | An achievement row shows its Steam icon and opens a detail panel with the icon large and the full name and description the list truncates; a hidden locked one stays hidden |

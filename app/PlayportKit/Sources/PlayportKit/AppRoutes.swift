@@ -34,8 +34,10 @@ public struct AppRoutes {
 
     public enum GamePanel: String, Hashable {
         /// `gyro`: Game options › Controls › Gyro aim, opened over Game options;
-        /// `controller`: its Controller page (the game's controller map), over the whole page.
-        case options, achievements, gyro, controller
+        /// `controller`: its Controller page (the game's controller map), over the whole page;
+        /// `achievement`: one achievement's detail, opened over the achievements list
+        /// (decision 0224), so B returns to the list.
+        case options, achievements, achievement, gyro, controller
     }
 
     private struct Screen {

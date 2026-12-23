@@ -39,15 +39,22 @@ public actor ArtworkCache {
         self.fetch = fetch
     }
 
-    /// The asset path for `kind`: PICS's hashed path, else the legacy name.
-    public static func assetPath(_ app: SteamAppInfo, _ kind: Kind) -> String {
-        let p: String?
+    /// The asset path for `kind` in `language` (a Steam language code,
+    /// decision 0223): that language's hashed path when PICS lists one, else
+    /// the English path, else the legacy name. An unsafe path at either step
+    /// is skipped, never used.
+    public static func assetPath(_ app: SteamAppInfo, _ kind: Kind, language: String = "english") -> String {
+        let localized: String?
+        let english: String?
         switch kind {
-        case .capsule: p = app.art.capsule
-        case .hero: p = app.art.hero
-        case .header: p = app.art.header
+        case .capsule: localized = app.art.capsuleByLanguage?[language]; english = app.art.capsule
+        case .hero: localized = app.art.heroByLanguage?[language]; english = app.art.hero
+        case .header: localized = app.art.headerByLanguage?[language]; english = app.art.header
         }
-        return p.flatMap { isSafe($0) ? $0 : nil } ?? kind.fallback
+        for p in [localized, english] {
+            if let p, isSafe(p) { return p }
+        }
+        return kind.fallback
     }
 
     /// Only `[A-Za-z0-9_.-]` components, none of them `.` or `..`: a PICS value
@@ -70,15 +77,15 @@ public actor ArtworkCache {
     }
 
     /// The cached file, if already on disk (no network).
-    public func cached(_ app: SteamAppInfo, _ kind: Kind) -> URL? {
-        let u = localURL(appID: app.appID, path: Self.assetPath(app, kind))
+    public func cached(_ app: SteamAppInfo, _ kind: Kind, language: String = "english") -> URL? {
+        let u = localURL(appID: app.appID, path: Self.assetPath(app, kind, language: language))
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
     /// The local file for the art, fetched once and then served from disk.
     /// Concurrent requests for one file share a download.
-    public func image(_ app: SteamAppInfo, _ kind: Kind) async throws -> URL {
-        let path = Self.assetPath(app, kind)
+    public func image(_ app: SteamAppInfo, _ kind: Kind, language: String = "english") async throws -> URL {
+        let path = Self.assetPath(app, kind, language: language)
         let local = localURL(appID: app.appID, path: path)
         if FileManager.default.fileExists(atPath: local.path) { return local }
         let key = local.path

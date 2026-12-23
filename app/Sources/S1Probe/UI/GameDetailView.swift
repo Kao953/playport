@@ -81,6 +81,7 @@ private struct GameDetailPage: View {
     @ObservedObject private var bnetInstalled = BattleNetInstalled.shared
     @ObservedObject private var mods = ModInstalls.shared
     @ObservedObject private var fontInstalls = FontInstalls.shared
+    @ObservedObject private var achievementIcons = AchievementIcons.shared
     @State private var playError: String?
     @State private var controllers = GCController.controllers().count
     @State private var stageOnDisk = false
@@ -90,6 +91,10 @@ private struct GameDetailPage: View {
     @State private var steamAPIState: SteamAPISwap.State?
     /// Its executables wrapped in Steam's DRM (SteamStub), and whether it is off them.
     @State private var steamStubs: [SteamStub.Site] = []
+    /// The achievement whose detail panel is up (decision 0224), by raw name,
+    /// and the list row it came from, so B/focus return there.
+    @State private var achievementDetail: String?
+    @State private var achievementRowID: String?
 
     /// The game in C:\Games, if it is there now.
     private var installed: InstalledTitle? {
@@ -234,6 +239,7 @@ private struct GameDetailPage: View {
                         switch panel {
                         case .options: if let t { optionsPanel(t, g) }
                         case .achievements: achievementsPanel
+                        case .achievement: achievementDetailPanel
                         case .gyro: if let t { GyroAimPanel(titleID: t.id, context: name) }
                         case .controller: EmptyView()
                         }
@@ -802,7 +808,9 @@ private struct GameDetailPage: View {
         case .controller?:
             focus.reset(start: ControllerMapView.modeID)
         case .achievements?:
-            focus.reset(start: "ach:0")
+            focus.reset(start: old.last == .achievement ? (achievementRowID ?? "ach:0") : "ach:0")
+        case .achievement?:
+            focus.reset(start: "ach:back")
         case nil:
             focus.reset(start: old.last == .achievements ? "game:achievements" : "game:options")
         }
@@ -1506,20 +1514,25 @@ private struct GameDetailPage: View {
         .padding(.top, 18).padding(.leading, 20).padding(.trailing, 28)
     }
 
+    /// The language this game's achievements read in (decision 0223): its own
+    /// game language, else Settings' default, else English.
+    private var achievementLanguage: String {
+        (installed.map { launchSettings.settings(for: $0.id).gameLanguage } ?? nil)
+            ?? launchSettings.global.gameLanguage ?? SteamLanguage.fallback
+    }
+
     private func achievementRow(_ a: StatsSchema.Achievement, _ s: UserStatsSnapshot?, id: String) -> some View {
         let unlocked = s?.unlocked(a) ?? false
         let time = s?.unlockTime(a) ?? 0
         let selected = focus.focused == id
         let hidden = a.hidden && !unlocked
         return HStack(spacing: 12) {
-            Image(systemName: unlocked ? "trophy.fill" : "lock.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(unlocked ? PP.accent : selected ? Color(hex: 0x3A4452) : PP.muted)
-                .frame(width: 18)
+            achievementIcon(a, unlocked: unlocked, hidden: hidden, size: 36, selected: selected)
             VStack(alignment: .leading, spacing: 1) {
-                Text(hidden ? "Hidden achievement" : a.text(a.displayName)).font(.system(size: 15, weight: .medium))
+                Text(hidden ? "Hidden achievement" : a.text(a.displayName, language: achievementLanguage))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(selected ? PP.background : unlocked ? PP.text : PP.soft)
-                let desc = hidden ? "Unlock it to see what it is." : a.text(a.description)
+                let desc = hidden ? "Unlock it to see what it is." : a.text(a.description, language: achievementLanguage)
                 if !desc.isEmpty, desc != a.name {
                     Text(desc).font(.system(size: 12)).foregroundStyle(selected ? Color(hex: 0x3A4452) : PP.muted)
                 }
@@ -1534,7 +1547,95 @@ private struct GameDetailPage: View {
         .padding(.horizontal, 14).padding(.vertical, 5)
         .frame(minHeight: 44)
         .background(selected ? PP.text : .clear, in: RoundedRectangle(cornerRadius: 10))
-        .padItem(id, hint: "", cornerRadius: 10, ring: false) {}
+        .padItem(id, hint: "Details", cornerRadius: 10, ring: false) {
+            achievementDetail = a.name
+            achievementRowID = id
+            navigation.gamePanels.append(.achievement)
+        }
+    }
+
+    /// An achievement's icon from Steam's image CDN (decision 0224, loaded
+    /// and cached by AchievementIcons), the trophy/lock symbol while it
+    /// loads, on failure, or when the schema carries none. A hidden locked
+    /// achievement never shows its icon.
+    private func achievementIcon(_ a: StatsSchema.Achievement, unlocked: Bool, hidden: Bool,
+                                 size: CGFloat, selected: Bool = false) -> some View {
+        let placeholder = ZStack {
+            RoundedRectangle(cornerRadius: size * 0.22)
+                .fill(selected ? Color(hex: 0x3A4452).opacity(0.25) : PP.line.opacity(0.35))
+            Image(systemName: unlocked ? "trophy.fill" : "lock.fill")
+                .font(.system(size: size * 0.42))
+                .foregroundStyle(unlocked ? PP.accent : selected ? Color(hex: 0x3A4452) : PP.muted)
+        }
+        .frame(width: size, height: size)
+        return Group {
+            if !hidden, let appID, let url = a.iconURL(appID: appID, unlocked: unlocked),
+               let image = achievementIcons.image(appID: appID, url: url) {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+            } else {
+                placeholder
+            }
+        }
+    }
+
+    /// One achievement in full (decision 0224): its icon large, the whole
+    /// name and description the list truncates, and its unlock state. A
+    /// hidden locked one keeps its secret here too.
+    private var achievementDetailPanel: some View {
+        let s = stats
+        let a = s?.schema.achievements.first { $0.name == achievementDetail }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                Text("Achievements").font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(focus.focused == "ach:back" ? PP.background : PP.text)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(focus.focused == "ach:back" ? PP.text : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .padItem("ach:back", hint: "Back", cornerRadius: 10, ring: false) { _ = navigation.back() }
+            if let a {
+                let unlocked = s?.unlocked(a) ?? false
+                let time = s?.unlockTime(a) ?? 0
+                let hidden = a.hidden && !unlocked
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        achievementIcon(a, unlocked: unlocked, hidden: hidden, size: 112)
+                        Text(hidden ? "Hidden achievement" : a.text(a.displayName, language: achievementLanguage))
+                            .font(PP.display(24)).foregroundStyle(PP.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let desc = hidden ? "Unlock it to see what it is."
+                            : StatsSchema.Achievement.resolve(a.description, language: achievementLanguage, fallback: "")
+                        if !desc.isEmpty {
+                            Text(desc).font(.system(size: 15)).foregroundStyle(PP.soft)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 6) {
+                            Image(systemName: unlocked ? "trophy.fill" : "lock.fill")
+                                .foregroundStyle(unlocked ? PP.accent : PP.muted)
+                            Text(unlocked
+                                 ? (time > 0
+                                    ? "Unlocked · \(Date(timeIntervalSince1970: TimeInterval(time)).formatted(date: .abbreviated, time: .omitted))"
+                                    : "Unlocked")
+                                 : "Locked")
+                                .foregroundStyle(PP.muted)
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 18)
+                }
+            } else {
+                Text("This achievement is no longer listed.")
+                    .font(.system(size: 14)).foregroundStyle(PP.muted)
+                    .padding(.horizontal, 14).padding(.top, 10)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.top, 18).padding(.leading, 20).padding(.trailing, 28)
     }
 }
 

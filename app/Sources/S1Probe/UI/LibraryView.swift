@@ -795,6 +795,6 @@ struct SteamArtView: View {
             }
         }
         .clipped()
-        .task(id: "\(app.appID)/\(kind.rawValue)") { image = await model.image(app, kind) }
+        .task(id: "\(app.appID)/\(kind.rawValue)/\(model.artLanguage)") { image = await model.image(app, kind) }
     }
 }

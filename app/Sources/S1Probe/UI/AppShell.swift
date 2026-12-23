@@ -292,7 +292,7 @@ struct AppShell: View {
     /// options panel Y puts the ringed setting back to its default and B closes it.
     private var gamePageHints: [PadHint] {
         var h: [PadHint] = []
-        if nav.gamePanels.last != .achievements, let a = focus.hint, !a.isEmpty {
+        if let a = focus.hint, !a.isEmpty {
             h.append(PadHint(button: .a, label: a) { focus.activate() })
         }
         switch nav.gamePanels.last {
@@ -301,6 +301,8 @@ struct AppShell: View {
             h.append(PadHint(button: .b, label: "Close") { _ = nav.back() })
         case .achievements?:
             h.append(PadHint(button: .b, label: nav.gamePanels.count > 1 ? "Game options" : "Close") { _ = nav.back() })
+        case .achievement?:
+            h.append(PadHint(button: .b, label: "Achievements") { _ = nav.back() })
         case .controller?:
             return ControllerMapRing.hints
         case .gyro?:

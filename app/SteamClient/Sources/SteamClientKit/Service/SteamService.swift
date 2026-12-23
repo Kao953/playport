@@ -507,10 +507,13 @@ public actor SteamService {
 
     /// The owned-games list as last cached for the current account, for an
     /// instant first paint; nil when there is none, or when it was cached
-    /// before branches were read (so the version picker has them).
+    /// before branches were read (so the version picker has them) or before
+    /// localized art was read (decision 0223, so covers are not stuck in
+    /// English): the list is then fetched again.
     public func cachedGames() -> (games: [SteamGame], fetchedAt: Date)? {
         guard let tag = state.account?.accountTag, let snap = loadGamesCache(), snap.accountTag == tag,
-              !snap.games.contains(where: { $0.info.depots.branches == nil }) else { return nil }
+              !snap.games.contains(where: { $0.info.depots.branches == nil || $0.info.art.capsuleByLanguage == nil })
+        else { return nil }
         return (snap.games, snap.fetchedAt)
     }
 
@@ -628,7 +631,7 @@ public actor SteamService {
         s.dlc = own?.dlc ?? []
         // The schema from the last sync, so the emulator knows the game's achievements and stats.
         if let kept = await keptUserStats(appID: appID) {
-            s.files = EmulatorStats.schemaFiles(kept.schema)
+            s.files = EmulatorStats.schemaFiles(kept.schema, appID: appID)
         }
         return s
     }
@@ -726,9 +729,30 @@ public actor SteamService {
         let sync = StatsSync(steam: steam, sentUnlocks: sent,
                              sentStats: plan.store.keys.filter { id in steam.schema.stats.contains { $0.id == id } && refused[id] == nil }.count,
                              received: toLocal.unlocked.count + toLocal.stats.count, refused: refused)
+        // Icons usable as URLs over achievements carried (decision 0224): a
+        // schema without icon fields, or values iconURL refuses, reads here
+        // instead of as silently missing thumbnails on the game page.
+        let icons = steam.schema.achievements.filter { $0.iconURL(appID: appID, unlocked: true) != nil }.count
+        let carried = steam.schema.achievements.filter { $0.icon != nil || $0.iconGray != nil }.count
+        // Raw samples of the first few icon values (truncated, with full
+        // lengths) and the first display node's keys, so the log itself
+        // shows what Steam sent — a file name, a URL, a base64 blob, or a
+        // nested node where a leaf was expected.
+        func sample(_ v: String?) -> String {
+            guard let v else { return "nil" }
+            let flat = v.map { $0.isWhitespace || $0 == "\"" ? "·" : $0 }
+            return "\"\(String(flat.prefix(80)))\"(\(v.count))"
+        }
+        let samples = steam.schema.achievements.prefix(3)
+            .map { "\($0.name) icon=\(sample($0.icon)) gray=\(sample($0.iconGray))" }
+            .joined(separator: ", ")
+        let keys = steam.schema.achievements.first?.displayKeys?.joined(separator: ",") ?? "none"
         log.info("stats", "app \(appID): \(steam.unlockedCount)/\(steam.schema.achievements.count) achievements on Steam; "
-                 + "sent \(sync.sentUnlocks.count) unlock(s) and \(sync.sentStats) stat(s), \(sync.received) to the emulator"
-                 + (refused.isEmpty ? "" : ", \(refused.count) refused"))
+                 + "icons \(icons)/\(steam.schema.achievements.count)"
+                 + (carried == icons ? "" : " (schema carries \(carried))")
+                 + "; sent \(sync.sentUnlocks.count) unlock(s) and \(sync.sentStats) stat(s), \(sync.received) to the emulator"
+                 + (refused.isEmpty ? "" : ", \(refused.count) refused")
+                 + "; icon samples: [\(samples)] display keys [\(keys)]")
         return sync
     }
 

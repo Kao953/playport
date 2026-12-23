@@ -684,10 +684,10 @@ final class LibraryServiceTests: XCTestCase {
             "common" { "name" "\(name)" "type" "\(type)" "oslist" "\(oslist)" "osarch" "\(osarch)" "controller_support" "Full"
                 "associations" { "0" { "type" "developer" "name" "Dev \(id)" } }
                 "library_assets_full" {
-                    "library_capsule" { "image" { "english" "aa11/library_capsule.jpg" } "image2x" { "english" "aa11/library_capsule_2x.jpg" } }
-                    "library_hero" { "image" { "english" "bb22/library_hero.jpg" } }
+                    "library_capsule" { "image" { "english" "aa11/library_capsule.jpg" "tchinese" "dd44/library_capsule_tc.jpg" } "image2x" { "english" "aa11/library_capsule_2x.jpg" } }
+                    "library_hero" { "image" { "english" "bb22/library_hero.jpg" "tchinese" "ee55/library_hero_tc.jpg" } }
                 }
-                "header_image" { "english" "cc33/header.jpg" }
+                "header_image" { "english" "cc33/header.jpg" "tchinese" "ff66/header_tc.jpg" }
             }
             "config" { "installdir" "\(name)"
                 "launch" {
@@ -717,13 +717,27 @@ final class LibraryServiceTests: XCTestCase {
         XCTAssertEqual(hk.windowsContentDepots.map(\.depotID), [367521])
         XCTAssertEqual(hk.installSize, 1000)
         XCTAssertEqual(hk.art, .init(capsule: "aa11/library_capsule.jpg", capsule2x: "aa11/library_capsule_2x.jpg",
-                                     hero: "bb22/library_hero.jpg", header: "cc33/header.jpg"))
+                                     hero: "bb22/library_hero.jpg", header: "cc33/header.jpg",
+                                     capsuleByLanguage: ["english": "aa11/library_capsule.jpg",
+                                                         "tchinese": "dd44/library_capsule_tc.jpg"],
+                                     capsule2xByLanguage: ["english": "aa11/library_capsule_2x.jpg"],
+                                     heroByLanguage: ["english": "bb22/library_hero.jpg",
+                                                      "tchinese": "ee55/library_hero_tc.jpg"],
+                                     headerByLanguage: ["english": "cc33/header.jpg",
+                                                        "tchinese": "ff66/header_tc.jpg"]))
         XCTAssertEqual(hk.controllerSupport, "full")
         // A record cached before controller support was read decodes without it.
         var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(hk)) as! [String: Any]
         old["controllerSupport"] = nil
+        // And one cached before localized art (decision 0223) decodes with the
+        // dictionaries nil, which is how cachedGames knows to fetch it again.
+        var oldArt = old["art"] as! [String: Any]
+        for k in ["capsuleByLanguage", "capsule2xByLanguage", "heroByLanguage", "headerByLanguage"] { oldArt[k] = nil }
+        old["art"] = oldArt
         let cached = try JSONDecoder().decode(SteamAppInfo.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(cached.controllerSupport)
+        XCTAssertNil(cached.art.capsuleByLanguage)
+        XCTAssertEqual(cached.art.capsule, "aa11/library_capsule.jpg")
     }
 
     func signedIn(_ b: FakeBackend, dir: URL?) async -> SteamService {
@@ -1007,6 +1021,8 @@ final class ArtworkTests: XCTestCase {
     func app(_ capsule: String?) throws -> SteamAppInfo {
         var a = try SteamAppInfo.parse(appID: 367520, LibraryServiceTests.record(367520, name: "Knight"))
         a.art.capsule = capsule
+        // The English dictionary entry mirrors the field, as a parse leaves it.
+        a.art.capsuleByLanguage?["english"] = capsule
         return a
     }
 
@@ -1040,6 +1056,23 @@ final class ArtworkTests: XCTestCase {
         XCTAssertEqual(ArtworkCache.assetPath(try app("a/b?c"), .capsule), "library_600x900.jpg")
         XCTAssertEqual(ArtworkCache.assetPath(try app(nil), .capsule), "library_600x900.jpg")
         XCTAssertEqual(ArtworkCache.assetPath(try app("aa11/library_capsule.jpg"), .capsule), "aa11/library_capsule.jpg")
+    }
+
+    /// Covers follow the default game language (decision 0223): the asked
+    /// language's path when PICS lists one, else English, and an unsafe
+    /// localized path is skipped for the English one.
+    func testLocalizedPaths() throws {
+        let a = try app("aa11/library_capsule.jpg")
+        XCTAssertEqual(ArtworkCache.assetPath(a, .capsule, language: "tchinese"), "dd44/library_capsule_tc.jpg")
+        XCTAssertEqual(ArtworkCache.assetPath(a, .hero, language: "tchinese"), "ee55/library_hero_tc.jpg")
+        XCTAssertEqual(ArtworkCache.assetPath(a, .header, language: "tchinese"), "ff66/header_tc.jpg")
+        XCTAssertEqual(ArtworkCache.assetPath(a, .capsule, language: "japanese"), "aa11/library_capsule.jpg",
+                       "no Japanese capsule: English")
+        XCTAssertEqual(ArtworkCache.assetPath(a, .capsule), "aa11/library_capsule.jpg", "English by default")
+        var unsafe = a
+        unsafe.art.capsuleByLanguage?["tchinese"] = "../../etc/passwd"
+        XCTAssertEqual(ArtworkCache.assetPath(unsafe, .capsule, language: "tchinese"), "aa11/library_capsule.jpg",
+                       "an unsafe localized path falls back to English")
     }
 
     func testNonImageIsRefused() async throws {

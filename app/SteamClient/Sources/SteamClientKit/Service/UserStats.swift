@@ -31,9 +31,121 @@ public struct StatsSchema: Codable, Sendable, Equatable {
         public var displayName: [String: String]
         public var description: [String: String]
         public var hidden: Bool
+        /// The display node's `icon`/`icon_gray` as Steam spells them: a bare
+        /// hash, a file name, or a full CDN URL (decision 0224). Optional so a
+        /// schema kept before icons were read still decodes.
+        public var icon: String? = nil
+        public var iconGray: String? = nil
+        /// The display node's child key names as Steam sent them, kept for
+        /// the stats sync diagnostic (decision 0224): if an icon ever
+        /// arrives as a nested node rather than a leaf string, the log
+        /// names the keys that were actually there.
+        public var displayKeys: [String]? = nil
+
+        /// The icon to show: the colour one unlocked, the grey one locked,
+        /// each falling back to the other (decision 0224).
+        public func iconURL(appID: UInt32, unlocked: Bool) -> URL? {
+            for value in unlocked ? [icon, iconGray] : [iconGray, icon] {
+                if let url = Self.iconURL(value, appID: appID) { return url }
+            }
+            return nil
+        }
+
+        /// One icon value as a URL on Steam's public image CDN, nil for
+        /// anything that is not plainly one of Steam's own. Accepted: a full
+        /// http(s) URL on a Steam image host (`steamstatic.com`,
+        /// `steamcdn-*.akamaihd.net`, `media.steampowered.com`); a bare hash
+        /// (the CDN serves `<hash>.jpg` under the app) or a `.jpg`/`.png`
+        /// file name in the same place; and those with the CDN's own leading
+        /// path (`apps/<appid>/<file>` or
+        /// `steamcommunity/public/images/apps/<appid>/<file>`), whose file
+        /// name is taken. Traversal, other schemes and foreign hosts refuse.
+        public static func iconURL(_ value: String?, appID: UInt32) -> URL? {
+            guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            // Embedded image data, should Steam ever send it instead of a
+            // file name: a base64 data URI, or a bare base64 blob long
+            // enough to be an image rather than a hash. Either must decode
+            // (size-capped) to JPEG or PNG magic; the loader decodes the
+            // data URL it gets back.
+            if value.lowercased().hasPrefix("data:") {
+                return dataIconURL(value)
+            }
+            if value.count >= 200, let url = dataIconURL("data:image/jpeg;base64," + value) {
+                return url
+            }
+            if value.contains("://") {
+                guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https",
+                      let host = url.host?.lowercased(), isSteamImageHost(host),
+                      url.user == nil, url.password == nil,
+                      !url.pathComponents.contains("..") else { return nil }
+                return url
+            }
+            guard !value.contains(where: { "\\:?# \t".contains($0) }) else { return nil }
+            var name = value.hasPrefix("/") ? String(value.dropFirst()) : value
+            if name.contains("/") {
+                // The CDN path as a relative value: only the two shapes Steam
+                // itself spells, for this app, ending in the file name.
+                let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+                let prefixes = [["apps", String(appID)],
+                                ["steamcommunity", "public", "images", "apps", String(appID)],
+                                ["images", "apps", String(appID)]]
+                guard let prefix = prefixes.first(where: { Array(parts.dropLast()) == $0 }),
+                      parts.count == prefix.count + 1, let last = parts.last else { return nil }
+                name = last
+            }
+            let lower = name.lowercased()
+            let file: String
+            if lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") {
+                file = name
+            } else {
+                file = name + ".jpg"
+            }
+            let stem = file[..<(file.lastIndex(of: ".") ?? file.endIndex)]
+            guard !stem.isEmpty,
+                  stem.unicodeScalars.allSatisfy({ ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "_-".unicodeScalars.contains($0) })
+            else { return nil }
+            return URL(string: "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/\(appID)/\(file)")
+        }
+
+        /// The hosts Steam serves achievement and store images from.
+        static func isSteamImageHost(_ host: String) -> Bool {
+            host == "steamstatic.com" || host.hasSuffix(".steamstatic.com")
+                || host == "media.steampowered.com"
+                || (host.hasPrefix("steamcdn-") && host.hasSuffix(".akamaihd.net"))
+        }
+
+        /// A `data:image/jpeg|png;base64,…` value as a URL, nil unless the
+        /// payload is plain base64 (whitespace aside), decodes within the
+        /// icon size cap, and starts with JPEG or PNG magic.
+        static func dataIconURL(_ value: String) -> URL? {
+            let lower = value.lowercased()
+            let prefix: String
+            if lower.hasPrefix("data:image/jpeg;base64,") { prefix = "data:image/jpeg;base64," }
+            else if lower.hasPrefix("data:image/png;base64,") { prefix = "data:image/png;base64," }
+            else { return nil }
+            let payload = value.dropFirst(prefix.count).filter { !$0.isWhitespace }
+            guard payload.count <= 6 << 20,
+                  payload.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+/=".contains($0)) }),
+                  let data = Data(base64Encoded: payload), data.count <= 4 << 20 else { return nil }
+            let head = [UInt8](data.prefix(4))
+            guard head.starts(with: [0xFF, 0xD8, 0xFF]) || head.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            else { return nil }
+            return URL(string: prefix + payload)
+        }
 
         public func text(_ field: [String: String], language: String = "english") -> String {
-            field[language] ?? field["english"] ?? field.values.sorted().first ?? name
+            Self.resolve(field, language: language, fallback: name)
+        }
+
+        /// One field's text in `language`: that language, else English, else
+        /// any language the schema carries, else `fallback` (decision 0223).
+        /// Empty strings count as absent. The toast resolves the kept
+        /// schema's dictionaries with this, the game page through `text`.
+        public static func resolve(_ field: [String: String], language: String, fallback: String) -> String {
+            func nonEmpty(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
+            return nonEmpty(field[language]) ?? nonEmpty(field["english"])
+                ?? field.values.sorted().first { !$0.isEmpty } ?? fallback
         }
     }
 
@@ -42,12 +154,13 @@ public struct StatsSchema: Codable, Sendable, Equatable {
     public var achievements: [Achievement]
 
     /// Steam's UserGameStatsSchema: `stats` { <id> { type, name, default, …,
-    /// bits { <n> { name, bit, display { name, desc, hidden } } } } }. Stat
+    /// bits { <n> { name, bit, display { name, desc, hidden, icon, icon_gray } } } } }. Stat
     /// types: 1 int, 2 float, 3 average rate, 4 achievements, 5 group
     /// achievements (the last two carry achievement bits).
     public static func parse(_ root: KeyValue) throws -> StatsSchema {
         let statsNode = root["stats"] ?? root.children.lazy.compactMap { $0["stats"] }.first
         guard let statsNode else { throw SteamError.protocolChanged("stats schema: no stats") }
+        func nonEmpty(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
         var stats: [Stat] = [], achievements: [Achievement] = []
         for node in statsNode.children {
             guard let id = UInt32(node.name) ?? node["id"]?.uint32 else { continue }
@@ -64,7 +177,10 @@ public struct StatsSchema: Codable, Sendable, Equatable {
                     achievements.append(Achievement(
                         name: name, statID: id, bit: bit,
                         displayName: languages(display?["name"]), description: languages(display?["desc"]),
-                        hidden: display?["hidden"]?.value == "1"))
+                        hidden: display?["hidden"]?.value == "1",
+                        icon: nonEmpty(display?["icon"]?.value),
+                        iconGray: nonEmpty(display?["icon_gray"]?.value ?? display?["iconGray"]?.value),
+                        displayKeys: display.map { $0.children.map(\.name) }))
                 }
             default:
                 continue
@@ -118,9 +234,22 @@ public enum EmulatorStats {
     }
 
     /// `achievements.json` and `stats.json` for a steam_settings folder.
-    public static func schemaFiles(_ s: StatsSchema) -> [String: Data] {
-        let achievements: [[String: Any]] = s.achievements.map {
-            ["name": $0.name, "displayName": $0.displayName, "description": $0.description, "hidden": $0.hidden ? "1" : "0"]
+    /// Icons ride along as full CDN URLs (what the emulator reads) when the
+    /// schema carries them and `appID` can place a bare hash; an icon-less
+    /// schema's file is byte for byte what it was before decision 0224.
+    public static func schemaFiles(_ s: StatsSchema, appID: UInt32? = nil) -> [String: Data] {
+        let achievements: [[String: Any]] = s.achievements.map { a in
+            var entry: [String: Any] = ["name": a.name, "displayName": a.displayName,
+                                        "description": a.description, "hidden": a.hidden ? "1" : "0"]
+            if let appID {
+                // Only web URLs: an embedded-data icon is the page's to
+                // decode, not a blob to copy into the emulator's file.
+                if let icon = StatsSchema.Achievement.iconURL(a.icon, appID: appID),
+                   icon.scheme == "https" || icon.scheme == "http" { entry["icon"] = icon.absoluteString }
+                if let gray = StatsSchema.Achievement.iconURL(a.iconGray, appID: appID),
+                   gray.scheme == "https" || gray.scheme == "http" { entry["icon_gray"] = gray.absoluteString }
+            }
+            return entry
         }
         // gbe_fork reads `default` only as a string; a number drops the stat.
         let stats: [[String: Any]] = s.stats.map {

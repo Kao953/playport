@@ -7,6 +7,7 @@
 
 import Combine
 import Foundation
+import PlayportKit
 import SteamClientKit
 import UIKit
 
@@ -60,8 +61,15 @@ final class SteamAccountModel: ObservableObject {
     private var credentialTask: Task<Void, Never>?
     private var guardCodes: GuardCodeInbox?
     private var catalogWatch: AnyCancellable?
+    private var languageWatch: AnyCancellable?
+    private var lastArtLanguage = ""
     private var started = false
     private var images: [String: UIImage] = [:]
+
+    /// The language covers are fetched in (decision 0223): Settings' default
+    /// game language, English when none is picked. Per-game languages do not
+    /// move the Library's covers.
+    var artLanguage: String { LaunchSettingsStore.shared.global.gameLanguage ?? SteamLanguage.fallback }
 
     /// A background refresh after a restore happens at most this often.
     static let refreshAge: TimeInterval = 15 * 60
@@ -88,6 +96,19 @@ final class SteamAccountModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, !self.games.isEmpty else { return }
                 self.steamInstalls.checkUpdates(games: self.games, titles: catalog.titles)
+            }
+        }
+        // Covers follow the default game language (decision 0223): a change
+        // drops the loaded images so views fetch that language's art.
+        lastArtLanguage = artLanguage
+        languageWatch = LaunchSettingsStore.shared.$global.receive(on: DispatchQueue.main).sink { [weak self] global in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let language = global.gameLanguage ?? SteamLanguage.fallback
+                guard language != self.lastArtLanguage else { return }
+                self.lastArtLanguage = language
+                self.images = [:]
+                self.objectWillChange.send()
             }
         }
     }
@@ -367,6 +388,7 @@ final class SteamAccountModel: ObservableObject {
         await LibraryModel.shared.removeSteamTickets("at sign-out").value
         // Which apps have art cached says what the account owned (decision 0004).
         try? await art.clear()
+        AchievementIcons.shared.clear()
         images = [:]
         games = []
         gamesFetchedAt = nil
@@ -404,14 +426,146 @@ final class SteamAccountModel: ObservableObject {
 
     /// Art already loaded, without waiting: a view drawn again shows it at once.
     func cachedImage(_ app: SteamAppInfo, _ kind: ArtworkCache.Kind) -> UIImage? {
-        images["\(app.appID)/\(kind.rawValue)"]
+        images["\(app.appID)/\(kind.rawValue)/\(artLanguage)"]
     }
 
     func image(_ app: SteamAppInfo, _ kind: ArtworkCache.Kind) async -> UIImage? {
-        let key = "\(app.appID)/\(kind.rawValue)"
+        let language = artLanguage
+        let key = "\(app.appID)/\(kind.rawValue)/\(language)"
         if let hit = images[key] { return hit }
-        guard let url = try? await art.image(app, kind), let img = UIImage(contentsOfFile: url.path) else { return nil }
+        guard let url = try? await art.image(app, kind, language: language),
+              let img = UIImage(contentsOfFile: url.path) else { return nil }
         images[key] = img
         return img
+    }
+}
+
+/// Achievement icons from Steam's public image CDN (decision 0224), loaded
+/// the way Epic/GOG art is: URLSession, an in-memory cache, and the file
+/// kept under Caches beside the store art (`art/achievements/<appid>/`), so
+/// sign-out's art clear takes them too. AsyncImage showed nothing and said
+/// nothing on the phone; this logs the first failure per app (HTTP status
+/// or error) and retries the akamai CDN host once on the cloudflare one.
+@MainActor
+final class AchievementIcons: ObservableObject {
+    static let shared = AchievementIcons()
+    @Published private var images: [String: UIImage] = [:]
+    private var loading = Set<String>()
+    private var failed = Set<String>()
+    private var loggedApps = Set<UInt32>()
+
+    /// Icons are small; anything past this is not one.
+    nonisolated private static let maxBytes = 4 << 20
+
+    nonisolated static func directory(_ appID: UInt32) -> URL {
+        SteamPaths.art.appendingPathComponent("achievements/\(appID)", isDirectory: true)
+    }
+
+    /// The disk file for an icon URL: its last path component when that is a
+    /// plain file name, else a stable hash of the URL.
+    nonisolated static func file(appID: UInt32, url: URL) -> URL {
+        let name = url.lastPathComponent
+        let safe = !name.isEmpty && name != "." && name != ".."
+            && name.unicodeScalars.allSatisfy {
+                ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || "_-.".unicodeScalars.contains($0)
+            }
+        if safe { return directory(appID).appendingPathComponent(name) }
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in url.absoluteString.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        return directory(appID).appendingPathComponent(String(hash, radix: 16) + ".img")
+    }
+
+    /// The icon if loaded or on disk; nil while it loads or after a failure
+    /// (the view shows its placeholder). Asking starts the load once.
+    func image(appID: UInt32, url: URL) -> UIImage? {
+        let key = url.absoluteString
+        if let hit = images[key] { return hit }
+        guard !failed.contains(key), loading.insert(key).inserted else { return nil }
+        let file = Self.file(appID: appID, url: url)
+        Task.detached(priority: .utility) {
+            let result = await Self.load(url: url, file: file)
+            await MainActor.run {
+                let loader = AchievementIcons.shared
+                loader.loading.remove(key)
+                switch result {
+                case .success(let image):
+                    loader.images[key] = image
+                case .failure(let why):
+                    loader.failed.insert(key)
+                    if loader.loggedApps.insert(appID).inserted {
+                        SteamUILog.logger.warn("stats", "app \(appID): achievement icon failed: "
+                                               + "\(String(url.absoluteString.prefix(120))) \(why)")
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func clear() {
+        images = [:]
+        failed = []
+        loggedApps = []
+    }
+
+    private enum LoadError: Error, CustomStringConvertible {
+        case http(Int, URL)
+        case notImage(URL)
+        case transport(URL, String)
+        var description: String {
+            switch self {
+            case .http(let status, let url): return "HTTP \(status) from \(url.host ?? "?")"
+            case .notImage(let url): return "not an image from \(url.host ?? "?")"
+            case .transport(let url, let why): return "\(why) from \(url.host ?? "?")"
+            }
+        }
+    }
+
+    /// Disk first, then the network, retrying the akamai host on cloudflare.
+    /// A data URL (embedded base64, decision 0224) decodes in place.
+    nonisolated private static func load(url: URL, file: URL) async -> Result<UIImage, LoadError> {
+        if let data = try? Data(contentsOf: file), let image = decode(data) { return .success(image) }
+        if url.scheme == "data" {
+            guard let comma = url.absoluteString.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(url.absoluteString[url.absoluteString.index(after: comma)...])),
+                  let image = decode(data) else { return .failure(.notImage(url)) }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+            return .success(image)
+        }
+        var hosts = [url]
+        if url.host == "cdn.akamai.steamstatic.com",
+           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.host = "cdn.cloudflare.steamstatic.com"
+            if let retry = parts.url { hosts.append(retry) }
+        }
+        var last: LoadError = .transport(url, "no attempt")
+        for candidate in hosts {
+            do {
+                let (data, response) = try await URLSession.shared.data(from: candidate)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else { last = .http(status, candidate); continue }
+                guard data.count <= maxBytes, let image = decode(data) else {
+                    last = .notImage(candidate)
+                    continue
+                }
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                         withIntermediateDirectories: true)
+                try? data.write(to: file, options: .atomic)
+                return .success(image)
+            } catch {
+                last = .transport(candidate, "\(error)")
+            }
+        }
+        return .failure(last)
+    }
+
+    /// JPEG or PNG magic (ArtworkCache's rule) that UIKit can actually open.
+    nonisolated private static func decode(_ data: Data) -> UIImage? {
+        let head = [UInt8](data.prefix(4))
+        guard head.starts(with: [0xFF, 0xD8, 0xFF]) || head.starts(with: [0x89, 0x50, 0x4E, 0x47]),
+              data.count <= maxBytes else { return nil }
+        return UIImage(data: data)
     }
 }
